@@ -1,8 +1,9 @@
 import React from 'react';
-import {Car, Home, RotateCcw, Trophy, Wifi} from 'lucide-react';
-import {GameOverSummary} from '../game/types';
+import {Bluetooth, Car, Home, RotateCcw, Trophy, Wifi} from 'lucide-react';
+import {GameOverSummary, MultiplayerTransportMode} from '../game/types';
 
 export interface MultiplayerResultInfo {
+  transportMode: MultiplayerTransportMode;
   localName: string;
   opponentName: string;
   opponentPhoto: string | null;
@@ -55,9 +56,22 @@ export const GameOverModal: React.FC<GameOverModalProps> = ({
         <div className="w-full max-w-xl bg-slate-900 border border-white/15 rounded-2xl p-5 sm:p-6 shadow-2xl">
           <div className="flex items-center justify-between gap-3 mb-4">
             <div>
-              <div className="inline-flex items-center gap-1.5 text-xs font-extrabold text-sky-400">
-                <Wifi className="w-3.5 h-3.5" />
-                2-PLAYER WI-FI RESULTS
+              <div
+                className={`inline-flex items-center gap-1.5 text-xs font-extrabold ${
+                  multiplayerResult.transportMode === 'bt' ? 'text-indigo-400' : 'text-sky-400'
+                }`}
+              >
+                {multiplayerResult.transportMode === 'bt' ? (
+                  <>
+                    <Bluetooth className="w-3.5 h-3.5" />
+                    2-PLAYER BLUETOOTH RESULTS
+                  </>
+                ) : (
+                  <>
+                    <Wifi className="w-3.5 h-3.5" />
+                    2-PLAYER WI-FI RESULTS
+                  </>
+                )}
               </div>
               <h2 className={`text-2xl font-black leading-tight ${outcomeColor}`}>{outcome}</h2>
             </div>
@@ -150,7 +164,9 @@ export const GameOverModal: React.FC<GameOverModalProps> = ({
               className="py-3 px-4 rounded-xl bg-slate-800 border border-white/15 text-white font-bold text-sm flex items-center justify-center gap-2 hover:bg-slate-700 whitespace-nowrap"
             >
               <Home className="w-4 h-4" />
-              Leave Wi-Fi Match
+              {multiplayerResult.transportMode === 'bt'
+                ? 'Leave Bluetooth Match'
+                : 'Leave Wi-Fi Match'}
             </button>
           </div>
         </div>

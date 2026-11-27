@@ -13,6 +13,7 @@ import {gameAudio} from './game/audio';
 import {getUpgradeCost, MAX_UPGRADE_LEVEL, TRACKS, VEHICLES} from './game/data';
 import {
   compressDriverPhotoForNetwork,
+  getNativeBluetoothStatus,
   isNativeLanAvailable,
   MultiplayerManager,
   MultiplayerSnapshot,
@@ -62,20 +63,30 @@ export default function App() {
   });
 
   // Multiplayer state
-  const [mpSnap, setMpSnap] = useState<MultiplayerSnapshot>({
-    active: false,
-    mode: isNativeLanAvailable() ? 'lan' : 'ws',
-    role: null,
-    phase: 'IDLE',
-    roomCode: '',
-    localIp: '',
-    localPort: 19842,
-    trackId: save.selectedTrack,
-    pingMs: null,
-    errorMessage: null,
-    peerProfile: null,
-    discoveredHosts: [],
-    countdownSec: null,
+  const [mpSnap, setMpSnap] = useState<MultiplayerSnapshot>(() => {
+    const btStatus = getNativeBluetoothStatus();
+    return {
+      active: false,
+      mode: isNativeLanAvailable() ? 'lan' : 'ws',
+      role: null,
+      phase: 'IDLE',
+      roomCode: '',
+      localIp: '',
+      localPort: 19842,
+      trackId: save.selectedTrack,
+      pingMs: null,
+      errorMessage: null,
+      peerProfile: null,
+      discoveredHosts: [],
+      countdownSec: null,
+      btSupported: btStatus.supported,
+      btEnabled: btStatus.enabled,
+      btHasPermissions: btStatus.hasPermissions,
+      btDeviceName: btStatus.deviceName,
+      btDevices: [],
+      btDiscovering: false,
+      btPairingAddress: null,
+    };
   });
   const [countdownActive, setCountdownActive] = useState<boolean>(false);
   const [countdownLabel, setCountdownLabel] = useState<string | null>(null);
@@ -520,7 +531,7 @@ export default function App() {
   );
 
   const handleJoinMpGame = useCallback(
-    async (target: {code?: string; ip?: string; port?: number}) => {
+    async (target: {code?: string; ip?: string; port?: number; address?: string}) => {
       gameAudio.unlock();
       gameAudio.playClick();
       const profile = await buildLocalProfile();
@@ -577,6 +588,13 @@ export default function App() {
           onOpenMultiplayer={() => {
             gameAudio.unlock();
             gameAudio.playClick();
+            mpManagerRef.current?.setMode(isNativeLanAvailable() ? 'lan' : 'ws');
+            setScreen('MULTIPLAYER_LOBBY');
+          }}
+          onOpenBluetooth={() => {
+            gameAudio.unlock();
+            gameAudio.playClick();
+            mpManagerRef.current?.setMode('bt');
             setScreen('MULTIPLAYER_LOBBY');
           }}
           onOpenChangeDriver={() => {
@@ -636,6 +654,22 @@ export default function App() {
           }}
           onStopDiscovery={() => {
             mpManagerRef.current?.stopDiscovery();
+          }}
+          onRequestBtPermissions={() => {
+            gameAudio.playClick();
+            mpManagerRef.current?.requestBluetoothPermissions();
+          }}
+          onEnableBluetooth={() => {
+            gameAudio.playClick();
+            mpManagerRef.current?.enableBluetooth();
+          }}
+          onRequestBtDiscoverable={() => {
+            gameAudio.playClick();
+            mpManagerRef.current?.requestBluetoothDiscoverable();
+          }}
+          onPairBtDevice={(address) => {
+            gameAudio.playClick();
+            mpManagerRef.current?.pairBluetoothDevice(address);
           }}
           onBack={() => {
             gameAudio.playClick();
@@ -711,6 +745,7 @@ export default function App() {
           multiplayerHud={
             mpSnap.active
               ? {
+                  transportMode: mpSnap.mode,
                   opponentName: mpSnap.peerProfile?.name || 'Player 2',
                   opponentDist: opponentHud.dist,
                   opponentCrashed: opponentHud.crashed,
@@ -741,6 +776,7 @@ export default function App() {
       {screen === 'PAUSED' && (
         <PauseModal
           isMultiplayer={mpSnap.active}
+          transportMode={mpSnap.mode}
           onResume={resumeRace}
           onRestart={startRace}
           onExitMenu={exitToMenu}
@@ -755,6 +791,7 @@ export default function App() {
           multiplayerResult={
             mpSnap.active
               ? {
+                  transportMode: mpSnap.mode,
                   localName: save.playerName || 'You',
                   opponentName: mpSnap.peerProfile?.name || 'Player 2',
                   opponentPhoto: mpSnap.peerProfile?.driverPhoto ?? null,

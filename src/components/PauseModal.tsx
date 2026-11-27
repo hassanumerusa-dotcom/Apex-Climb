@@ -1,8 +1,10 @@
 import React from 'react';
 import {Home, Play, RotateCcw} from 'lucide-react';
+import {MultiplayerTransportMode} from '../game/types';
 
 interface PauseModalProps {
   isMultiplayer?: boolean;
+  transportMode?: MultiplayerTransportMode | null;
   onResume: () => void;
   onRestart: () => void;
   onExitMenu: () => void;
@@ -10,15 +12,17 @@ interface PauseModalProps {
 
 export const PauseModal: React.FC<PauseModalProps> = ({
   isMultiplayer = false,
+  transportMode = null,
   onResume,
   onRestart,
   onExitMenu,
 }) => {
+  const isBt = transportMode === 'bt';
   return (
     <div className="absolute inset-0 bg-slate-950/75 flex items-center justify-center p-4">
       <div className="w-full max-w-sm bg-slate-900 border border-white/15 rounded-2xl p-6 shadow-2xl text-center">
         <h2 className="text-2xl font-black text-white mb-1">
-          {isMultiplayer ? 'Wi-Fi Match' : 'Race Paused'}
+          {isMultiplayer ? (isBt ? 'Bluetooth Match' : 'Wi-Fi Match') : 'Race Paused'}
         </h2>
         <p className="text-xs text-slate-400 mb-5">
           {isMultiplayer
@@ -53,7 +57,7 @@ export const PauseModal: React.FC<PauseModalProps> = ({
             className="w-full py-3 rounded-xl bg-slate-950 border border-white/10 text-slate-300 font-bold text-sm flex items-center justify-center gap-2 hover:bg-slate-800"
           >
             <Home className="w-4 h-4" />
-            {isMultiplayer ? 'Leave Wi-Fi Match' : 'Main Menu'}
+            {isMultiplayer ? (isBt ? 'Leave Bluetooth Match' : 'Leave Wi-Fi Match') : 'Main Menu'}
           </button>
         </div>
       </div>

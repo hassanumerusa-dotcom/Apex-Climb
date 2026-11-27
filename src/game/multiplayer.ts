@@ -1,4 +1,5 @@
 import {
+  BluetoothDeviceEntry,
   DiscoveredHost,
   GameOverSummary,
   MultiplayerPlayerProfile,
@@ -21,12 +22,40 @@ export interface NativeWifiBridge {
   stopAll(): void;
 }
 
+export interface NativeBluetoothBridge {
+  isNativeAvailable(): boolean;
+  getStatus(): string;
+  requestPermissions(): void;
+  enableBluetooth(): void;
+  requestDiscoverable(): void;
+  getPairedDevices(): string;
+  startDiscovery(): void;
+  stopDiscovery(): void;
+  pairDevice(address: string): void;
+  startHost(): void;
+  connectToDevice(address: string): void;
+  sendMessage(json: string): void;
+  stopAll(): void;
+}
+
+export interface NativeBluetoothStatus {
+  supported: boolean;
+  enabled: boolean;
+  hasPermissions: boolean;
+  deviceName: string;
+}
+
 declare global {
   interface Window {
     AndroidWifiBridge?: NativeWifiBridge;
+    AndroidBluetoothBridge?: NativeBluetoothBridge;
     __onNativeWifiEvent?: (eventName: string, payload: string) => void;
     __onNativeWifiMessage?: (messageJson: string) => void;
     __onNativeWifiHostFound?: (hostJson: string) => void;
+    __onNativeBtEvent?: (eventName: string, payload: string) => void;
+    __onNativeBtMessage?: (messageJson: string) => void;
+    __onNativeBtDeviceFound?: (deviceJson: string) => void;
+    __onNativeBtPairState?: (address: string, state: string) => void;
   }
 }
 
@@ -38,11 +67,59 @@ export function isNativeLanAvailable(): boolean {
   }
 }
 
+export function isNativeBluetoothAvailable(): boolean {
+  try {
+    return Boolean(window.AndroidBluetoothBridge?.isNativeAvailable());
+  } catch {
+    return false;
+  }
+}
+
 export function getNativeLocalIp(): string {
   try {
     return window.AndroidWifiBridge?.getLocalIpAddress() || '';
   } catch {
     return '';
+  }
+}
+
+export function getNativeBluetoothStatus(): NativeBluetoothStatus {
+  const fallback: NativeBluetoothStatus = {
+    supported: false,
+    enabled: false,
+    hasPermissions: false,
+    deviceName: '',
+  };
+  try {
+    const raw = window.AndroidBluetoothBridge?.getStatus();
+    if (!raw) return fallback;
+    const parsed = JSON.parse(raw) as Partial<NativeBluetoothStatus>;
+    return {
+      supported: Boolean(parsed.supported),
+      enabled: Boolean(parsed.enabled),
+      hasPermissions: Boolean(parsed.hasPermissions),
+      deviceName: typeof parsed.deviceName === 'string' ? parsed.deviceName : 'Android Phone',
+    };
+  } catch {
+    return fallback;
+  }
+}
+
+function getNativePairedBluetoothDevices(): BluetoothDeviceEntry[] {
+  try {
+    const raw = window.AndroidBluetoothBridge?.getPairedDevices();
+    if (!raw) return [];
+    const parsed = JSON.parse(raw) as Array<Partial<BluetoothDeviceEntry>>;
+    if (!Array.isArray(parsed)) return [];
+    return parsed
+      .filter((d) => typeof d.address === 'string' && d.address.length > 0)
+      .map((d) => ({
+        name: d.name || d.address || 'Bluetooth Device',
+        address: String(d.address),
+        bonded: Boolean(d.bonded ?? true),
+      }));
+  } catch {
+    return [];
   }
 }
 
@@ -269,6 +346,13 @@ export interface MultiplayerSnapshot {
   peerProfile: MultiplayerPlayerProfile | null;
   discoveredHosts: DiscoveredHost[];
   countdownSec: number | null;
+  btSupported: boolean;
+  btEnabled: boolean;
+  btHasPermissions: boolean;
+  btDeviceName: string;
+  btDevices: BluetoothDeviceEntry[];
+  btDiscovering: boolean;
+  btPairingAddress: string | null;
 }
 
 export interface MultiplayerCallbacks {
@@ -281,9 +365,10 @@ export interface MultiplayerCallbacks {
 }
 
 /**
- * Dual-transport 2-player Wi-Fi multiplayer manager:
+ * Multi-transport 2-player multiplayer manager:
  * - Native Android Wi-Fi LAN (TCP + UDP auto-discovery via AndroidWifiBridge)
  * - WebSocket Room Code (/ws on server.ts) for browsers or cross-network play
+ * - Native Android Bluetooth RFCOMM (device scan, pairing & P2P socket via AndroidBluetoothBridge)
  */
 export class MultiplayerManager {
   private callbacks: MultiplayerCallbacks;
@@ -294,21 +379,31 @@ export class MultiplayerManager {
   private localProfile: MultiplayerPlayerProfile | null = null;
   private stateSeq = 0;
 
-  private state: MultiplayerSnapshot = {
-    active: false,
-    mode: isNativeLanAvailable() ? 'lan' : 'ws',
-    role: null,
-    phase: 'IDLE',
-    roomCode: '',
-    localIp: getNativeLocalIp(),
-    localPort: 19842,
-    trackId: 'countryside',
-    pingMs: null,
-    errorMessage: null,
-    peerProfile: null,
-    discoveredHosts: [],
-    countdownSec: null,
-  };
+  private state: MultiplayerSnapshot = (() => {
+    const btStatus = getNativeBluetoothStatus();
+    return {
+      active: false,
+      mode: isNativeLanAvailable() ? 'lan' : 'ws',
+      role: null,
+      phase: 'IDLE',
+      roomCode: '',
+      localIp: getNativeLocalIp(),
+      localPort: 19842,
+      trackId: 'countryside',
+      pingMs: null,
+      errorMessage: null,
+      peerProfile: null,
+      discoveredHosts: [],
+      countdownSec: null,
+      btSupported: btStatus.supported,
+      btEnabled: btStatus.enabled,
+      btHasPermissions: btStatus.hasPermissions,
+      btDeviceName: btStatus.deviceName,
+      btDevices: [],
+      btDiscovering: false,
+      btPairingAddress: null,
+    };
+  })();
 
   constructor(callbacks: MultiplayerCallbacks) {
     this.callbacks = callbacks;
@@ -316,7 +411,11 @@ export class MultiplayerManager {
   }
 
   public getSnapshot(): MultiplayerSnapshot {
-    return {...this.state, discoveredHosts: [...this.state.discoveredHosts]};
+    return {
+      ...this.state,
+      discoveredHosts: [...this.state.discoveredHosts],
+      btDevices: [...this.state.btDevices],
+    };
   }
 
   private updateState(patch: Partial<MultiplayerSnapshot>): void {
@@ -324,15 +423,80 @@ export class MultiplayerManager {
     this.callbacks.onSnapshot(this.getSnapshot());
   }
 
+  private mergeBluetoothDevices(incoming: BluetoothDeviceEntry[]): BluetoothDeviceEntry[] {
+    const map = new Map<string, BluetoothDeviceEntry>();
+    for (const dev of this.state.btDevices) {
+      map.set(dev.address, dev);
+    }
+    for (const dev of incoming) {
+      const existing = map.get(dev.address);
+      map.set(dev.address, {
+        name: dev.name || existing?.name || dev.address,
+        address: dev.address,
+        bonded: dev.bonded || Boolean(existing?.bonded),
+        rssi: dev.rssi ?? existing?.rssi,
+      });
+    }
+    return Array.from(map.values()).sort((a, b) => {
+      if (a.bonded !== b.bonded) return a.bonded ? -1 : 1;
+      return (b.rssi ?? -999) - (a.rssi ?? -999);
+    });
+  }
+
+  public refreshBluetoothStatus(): NativeBluetoothStatus {
+    const status = getNativeBluetoothStatus();
+    const paired = status.hasPermissions ? getNativePairedBluetoothDevices() : [];
+    const mergedDevices = paired.length > 0 ? this.mergeBluetoothDevices(paired) : this.state.btDevices;
+    this.updateState({
+      btSupported: status.supported,
+      btEnabled: status.enabled,
+      btHasPermissions: status.hasPermissions,
+      btDeviceName: status.deviceName,
+      btDevices: mergedDevices,
+    });
+    return status;
+  }
+
+  public requestBluetoothPermissions(): void {
+    if (!isNativeBluetoothAvailable()) return;
+    window.AndroidBluetoothBridge?.requestPermissions();
+  }
+
+  public enableBluetooth(): void {
+    if (!isNativeBluetoothAvailable()) return;
+    window.AndroidBluetoothBridge?.enableBluetooth();
+  }
+
+  public requestBluetoothDiscoverable(): void {
+    if (!isNativeBluetoothAvailable()) return;
+    window.AndroidBluetoothBridge?.requestDiscoverable();
+  }
+
+  public pairBluetoothDevice(address: string): void {
+    if (!isNativeBluetoothAvailable() || !address) return;
+    this.updateState({btPairingAddress: address, btDiscovering: false, errorMessage: null});
+    window.AndroidBluetoothBridge?.pairDevice(address);
+  }
+
   public setMode(mode: MultiplayerTransportMode): void {
     if (this.state.phase !== 'IDLE' && this.state.phase !== 'ERROR') {
       this.disconnect();
     }
+    const btStatus = getNativeBluetoothStatus();
+    const paired =
+      mode === 'bt' && btStatus.hasPermissions ? getNativePairedBluetoothDevices() : [];
     this.updateState({
       mode,
       errorMessage: null,
       discoveredHosts: [],
       localIp: mode === 'lan' ? getNativeLocalIp() : '',
+      btSupported: btStatus.supported,
+      btEnabled: btStatus.enabled,
+      btHasPermissions: btStatus.hasPermissions,
+      btDeviceName: btStatus.deviceName,
+      btDevices: paired,
+      btDiscovering: false,
+      btPairingAddress: null,
     });
   }
 
@@ -415,10 +579,147 @@ export class MultiplayerManager {
         // Ignore malformed beacons
       }
     };
+
+    window.__onNativeBtEvent = (eventName: string, payload: string) => {
+      if (eventName === 'permissions_result') {
+        const status = this.refreshBluetoothStatus();
+        if (payload !== 'granted' && !status.hasPermissions) {
+          this.updateState({
+            errorMessage: 'Bluetooth permission is required to scan, pair, host, or join.',
+          });
+        } else {
+          this.updateState({errorMessage: null});
+          if (this.state.mode === 'bt' && status.enabled && this.state.phase === 'IDLE') {
+            this.startDiscovery();
+          }
+        }
+        return;
+      }
+
+      if (eventName === 'bt_enabled') {
+        const status = this.refreshBluetoothStatus();
+        if (payload !== 'true' && !status.enabled) {
+          this.updateState({
+            errorMessage: 'Turn on Bluetooth to host or join a Bluetooth race.',
+          });
+        } else {
+          this.updateState({errorMessage: null});
+          if (this.state.mode === 'bt' && this.state.phase === 'IDLE') {
+            this.startDiscovery();
+          }
+        }
+        return;
+      }
+
+      if (eventName === 'discoverable') {
+        this.refreshBluetoothStatus();
+        return;
+      }
+
+      if (eventName === 'discovery_finished') {
+        this.updateState({btDiscovering: false});
+        return;
+      }
+
+      if (this.state.mode !== 'bt') return;
+
+      if (eventName === 'hosted') {
+        this.updateState({
+          active: true,
+          phase: 'WAITING_FOR_PEER',
+          btDeviceName: payload || this.state.btDeviceName || 'Host Phone',
+          btDiscovering: false,
+          errorMessage: null,
+        });
+      } else if (eventName === 'peer_connected' || eventName === 'connected') {
+        this.updateState({
+          active: true,
+          phase: 'LOBBY_READY',
+          btDiscovering: false,
+          errorMessage: null,
+        });
+        this.stopDiscovery();
+        if (this.localProfile) {
+          this.sendRaw({type: 'profile', profile: this.localProfile});
+        }
+        if (this.state.role === 'host') {
+          this.sendRaw({type: 'track', trackId: this.state.trackId});
+        }
+        this.startPingLoop();
+      } else if (eventName === 'disconnected') {
+        this.stopPingLoop();
+        this.updateState({
+          phase: 'ERROR',
+          peerProfile: null,
+          pingMs: null,
+          errorMessage: 'Other player disconnected from Bluetooth session.',
+        });
+      } else if (eventName === 'error') {
+        this.stopPingLoop();
+        this.updateState({
+          phase: 'ERROR',
+          btDiscovering: false,
+          errorMessage: payload || 'Bluetooth connection failed.',
+        });
+      }
+    };
+
+    window.__onNativeBtMessage = (messageJson: string) => {
+      try {
+        const msg = JSON.parse(messageJson) as Record<string, unknown>;
+        this.handleIncomingMessage(msg);
+      } catch {
+        // Ignore malformed packets
+      }
+    };
+
+    window.__onNativeBtDeviceFound = (deviceJson: string) => {
+      try {
+        const parsed = JSON.parse(deviceJson) as Partial<BluetoothDeviceEntry>;
+        if (!parsed.address) return;
+        const entry: BluetoothDeviceEntry = {
+          name: parsed.name || parsed.address,
+          address: parsed.address,
+          bonded: Boolean(parsed.bonded),
+          rssi: typeof parsed.rssi === 'number' ? parsed.rssi : undefined,
+        };
+        this.updateState({
+          btDevices: this.mergeBluetoothDevices([entry]),
+        });
+      } catch {
+        // Ignore malformed Bluetooth device info
+      }
+    };
+
+    window.__onNativeBtPairState = (address: string, state: string) => {
+      const updated = this.state.btDevices.map((d) =>
+        d.address === address
+          ? {...d, bonded: state === 'bonded'}
+          : d
+      );
+      this.updateState({
+        btDevices: updated,
+        btPairingAddress: state === 'bonding' ? address : null,
+      });
+      if (state === 'bonded') {
+        this.refreshBluetoothStatus();
+      }
+    };
   }
 
   public startDiscovery(): void {
     this.stopDiscovery();
+    if (this.state.mode === 'bt') {
+      if (!isNativeBluetoothAvailable()) return;
+      const status = this.refreshBluetoothStatus();
+      if (!status.hasPermissions || !status.enabled) {
+        return;
+      }
+      this.updateState({btDiscovering: true, errorMessage: null});
+      window.AndroidBluetoothBridge?.startDiscovery();
+      return;
+    }
+
     if (this.state.mode === 'lan' && isNativeLanAvailable()) {
       window.AndroidWifiBridge?.startDiscovery();
       this.lanPruneTimer = window.setInterval(() => {
@@ -473,12 +774,54 @@ export class MultiplayerManager {
     if (isNativeLanAvailable()) {
       window.AndroidWifiBridge?.stopDiscovery();
     }
+    if (isNativeBluetoothAvailable()) {
+      window.AndroidBluetoothBridge?.stopDiscovery();
+    }
+    if (this.state.btDiscovering) {
+      this.updateState({btDiscovering: false});
+    }
   }
 
   public hostGame(profile: MultiplayerPlayerProfile, trackId: TrackId): void {
     this.disconnect(false);
     this.localProfile = profile;
     this.stateSeq = 0;
+
+    if (this.state.mode === 'bt') {
+      if (!isNativeBluetoothAvailable()) {
+        this.updateState({
+          phase: 'ERROR',
+          errorMessage: 'Bluetooth hosting requires the Android APK installed on both phones.',
+        });
+        return;
+      }
+      const status = this.refreshBluetoothStatus();
+      if (!status.supported) {
+        this.updateState({
+          phase: 'ERROR',
+          errorMessage: 'Bluetooth is not supported on this device.',
+        });
+        return;
+      }
+      if (!status.hasPermissions) {
+        this.requestBluetoothPermissions();
+        return;
+      }
+      if (!status.enabled) {
+        this.enableBluetooth();
+        return;
+      }
+      this.updateState({
+        active: true,
+        role: 'host',
+        phase: 'CONNECTING',
+        trackId,
+        peerProfile: null,
+        errorMessage: null,
+      });
+      window.AndroidBluetoothBridge?.startHost();
+      return;
+    }
 
     if (this.state.mode === 'lan' && isNativeLanAvailable()) {
       const ip = getNativeLocalIp();
@@ -519,11 +862,47 @@ export class MultiplayerManager {
 
   public joinGame(
     profile: MultiplayerPlayerProfile,
-    target: {code?: string; ip?: string; port?: number}
+    target: {code?: string; ip?: string; port?: number; address?: string}
   ): void {
     this.disconnect(false);
     this.localProfile = profile;
     this.stateSeq = 0;
+
+    if (this.state.mode === 'bt') {
+      if (!isNativeBluetoothAvailable()) {
+        this.updateState({
+          phase: 'ERROR',
+          errorMessage: 'Bluetooth joining requires the Android APK installed on both phones.',
+        });
+        return;
+      }
+      const status = this.refreshBluetoothStatus();
+      if (!status.hasPermissions) {
+        this.requestBluetoothPermissions();
+        return;
+      }
+      if (!status.enabled) {
+        this.enableBluetooth();
+        return;
+      }
+      const address = (target.address || '').trim();
+      if (!address) {
+        this.updateState({
+          phase: 'ERROR',
+          errorMessage: 'Select a Bluetooth host device from the list.',
+        });
+        return;
+      }
+      this.updateState({
+        active: true,
+        role: 'guest',
+        phase: 'CONNECTING',
+        peerProfile: null,
+        errorMessage: null,
+      });
+      window.AndroidBluetoothBridge?.connectToDevice(address);
+      return;
+    }
 
     if (this.state.mode === 'lan' && isNativeLanAvailable()) {
       const ip = (target.ip || '').trim();
@@ -586,8 +965,8 @@ export class MultiplayerManager {
     if (this.state.role !== 'host' || this.state.phase !== 'LOBBY_READY') return;
     const startDelayMs = 2400;
     this.sendRaw({type: 'countdown', trackId: this.state.trackId, startDelayMs});
-    // In LAN mode, peer doesn't echo back to host, so trigger host countdown locally too
-    if (this.state.mode === 'lan') {
+    // In direct P2P modes (Wi-Fi LAN & Bluetooth), peer doesn't echo back to host, so trigger locally too
+    if (this.state.mode === 'lan' || this.state.mode === 'bt') {
       this.updateState({phase: 'COUNTDOWN'});
       this.callbacks.onStartCountdown(this.state.trackId, startDelayMs);
     }
@@ -641,6 +1020,9 @@ export class MultiplayerManager {
     if (isNativeLanAvailable()) {
       window.AndroidWifiBridge?.stopAll();
     }
+    if (isNativeBluetoothAvailable()) {
+      window.AndroidBluetoothBridge?.stopAll();
+    }
     if (resetToIdle) {
       this.updateState({
         active: false,
@@ -651,6 +1033,8 @@ export class MultiplayerManager {
         errorMessage: null,
         peerProfile: null,
         countdownSec: null,
+        btDiscovering: false,
+        btPairingAddress: null,
       });
     }
   }
@@ -699,7 +1083,9 @@ export class MultiplayerManager {
 
   private sendRaw(payload: Record<string, unknown>): void {
     const json = JSON.stringify(payload);
-    if (this.state.mode === 'lan' && isNativeLanAvailable()) {
+    if (this.state.mode === 'bt' && isNativeBluetoothAvailable()) {
+      window.AndroidBluetoothBridge?.sendMessage(json);
+    } else if (this.state.mode === 'lan' && isNativeLanAvailable()) {
       window.AndroidWifiBridge?.sendMessage(json);
     } else if (this.ws && this.ws.readyState === WebSocket.OPEN) {
       this.ws.send(json);

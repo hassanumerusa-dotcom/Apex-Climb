@@ -1,5 +1,16 @@
 import React from 'react';
-import {Bot, Car, Map, Play, Settings, UserRound, Volume2, VolumeX, Wifi} from 'lucide-react';
+import {
+  Bluetooth,
+  Bot,
+  Car,
+  Map,
+  Play,
+  Settings,
+  UserRound,
+  Volume2,
+  VolumeX,
+  Wifi,
+} from 'lucide-react';
 import {TRACKS, VEHICLES} from '../game/data';
 import {SaveData} from '../game/types';
 
@@ -8,6 +19,7 @@ interface TitleScreenProps {
   customDriverPhoto: string | null;
   onStartRace: () => void;
   onOpenMultiplayer: () => void;
+  onOpenBluetooth: () => void;
   onOpenChangeDriver: () => void;
   onOpenStages: () => void;
   onOpenGarage: () => void;
@@ -21,6 +33,7 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
   customDriverPhoto,
   onStartRace,
   onOpenMultiplayer,
+  onOpenBluetooth,
   onOpenChangeDriver,
   onOpenStages,
   onOpenGarage,
@@ -83,7 +96,7 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
         </div>
       </div>
 
-      {/* Main Title, 5 Menu Actions & Clean Oval Driver Card */}
+      {/* Main Title, Menu Actions & Clean Oval Driver Card */}
       <div className="flex items-center justify-between gap-6 my-auto">
         <div className="max-w-xl">
           <svg
@@ -139,6 +152,15 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
             >
               <Wifi className="w-4 h-4" />
               2P Wi-Fi Race
+            </button>
+
+            <button
+              type="button"
+              onClick={onOpenBluetooth}
+              className="inline-flex items-center gap-2 px-4 py-3 rounded-xl bg-gradient-to-b from-indigo-400 to-indigo-600 text-slate-950 font-black text-sm shadow-xl hover:brightness-105 active:scale-95 transition-transform whitespace-nowrap"
+            >
+              <Bluetooth className="w-4 h-4" />
+              2P Bluetooth
             </button>
 
             <button

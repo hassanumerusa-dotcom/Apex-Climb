@@ -1,8 +1,20 @@
 import React, {useEffect, useRef} from 'react';
-import {Bot, Eye, Fuel, Music, Pause, UserRound, Volume2, VolumeX, Wifi} from 'lucide-react';
-import {HudSnapshot, InputState} from '../game/types';
+import {
+  Bluetooth,
+  Bot,
+  Eye,
+  Fuel,
+  Music,
+  Pause,
+  UserRound,
+  Volume2,
+  VolumeX,
+  Wifi,
+} from 'lucide-react';
+import {HudSnapshot, InputState, MultiplayerTransportMode} from '../game/types';
 
 export interface MultiplayerHudInfo {
+  transportMode: MultiplayerTransportMode;
   opponentName: string;
   opponentDist: number;
   opponentCrashed: boolean;
@@ -142,10 +154,14 @@ export const GameHUD: React.FC<GameHUDProps> = ({
           </div>
         </div>
 
-        {/* Center Opponent Strip (2P Wi-Fi Mode) */}
+        {/* Center Opponent Strip (2P Multiplayer Mode) */}
         {multiplayerHud && (
           <div className="hidden md:flex items-center gap-3 bg-slate-950/80 border border-sky-400/35 rounded-xl px-3.5 py-2 shadow-lg">
-            <Wifi className="w-4 h-4 text-sky-400 shrink-0" />
+            {multiplayerHud.transportMode === 'bt' ? (
+              <Bluetooth className="w-4 h-4 text-indigo-400 shrink-0" />
+            ) : (
+              <Wifi className="w-4 h-4 text-sky-400 shrink-0" />
+            )}
             <div className="text-xs font-extrabold text-white whitespace-nowrap">
               {multiplayerHud.opponentName}
             </div>
@@ -237,7 +253,11 @@ export const GameHUD: React.FC<GameHUDProps> = ({
       {multiplayerHud && (
         <div className="flex md:hidden justify-center -mt-1">
           <div className="inline-flex items-center gap-2.5 bg-slate-950/80 border border-sky-400/35 rounded-xl px-3 py-1 text-xs shadow">
-            <Wifi className="w-3.5 h-3.5 text-sky-400" />
+            {multiplayerHud.transportMode === 'bt' ? (
+              <Bluetooth className="w-3.5 h-3.5 text-indigo-400" />
+            ) : (
+              <Wifi className="w-3.5 h-3.5 text-sky-400" />
+            )}
             <span className="font-bold text-white">{multiplayerHud.opponentName}</span>
             <span className="font-black text-sky-300 tabular-nums">{multiplayerHud.opponentDist}m</span>
             {multiplayerHud.opponentCrashed && (
@@ -252,7 +272,9 @@ export const GameHUD: React.FC<GameHUDProps> = ({
         <div className="my-auto flex flex-col items-center justify-center">
           <div className="px-8 py-4 rounded-2xl bg-slate-950/80 border border-amber-400/50 shadow-2xl text-center">
             <div className="text-xs font-bold tracking-widest text-sky-300 mb-1">
-              2-PLAYER WI-FI RACE
+              {multiplayerHud.transportMode === 'bt'
+                ? '2-PLAYER BLUETOOTH RACE'
+                : '2-PLAYER WI-FI RACE'}
             </div>
             <div className="text-5xl sm:text-6xl font-black text-amber-300 tabular-nums leading-none">
               {multiplayerHud.countdownLabel}

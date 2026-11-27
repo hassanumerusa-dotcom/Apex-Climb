@@ -1,18 +1,26 @@
 import React, {useEffect, useState} from 'react';
 import {
   ArrowLeft,
+  Bluetooth,
   Check,
   Copy,
+  Link2,
   Loader2,
   Play,
   Radio,
   RefreshCw,
+  ShieldCheck,
+  Smartphone,
   UserCheck,
   Users,
   Wifi,
 } from 'lucide-react';
 import {TRACKS, TRACK_ORDER, VEHICLES} from '../game/data';
-import {isNativeLanAvailable, MultiplayerSnapshot} from '../game/multiplayer';
+import {
+  isNativeBluetoothAvailable,
+  isNativeLanAvailable,
+  MultiplayerSnapshot,
+} from '../game/multiplayer';
 import {MultiplayerTransportMode, SaveData, TrackId} from '../game/types';
 
 interface MultiplayerModalProps {
@@ -22,12 +30,16 @@ interface MultiplayerModalProps {
   onUpdatePlayerName: (name: string) => void;
   onSelectMode: (mode: MultiplayerTransportMode) => void;
   onHostGame: (trackId: TrackId) => void;
-  onJoinGame: (target: {code?: string; ip?: string; port?: number}) => void;
+  onJoinGame: (target: {code?: string; ip?: string; port?: number; address?: string}) => void;
   onChangeHostTrack: (trackId: TrackId) => void;
   onStartMatch: () => void;
   onDisconnect: () => void;
   onStartDiscovery: () => void;
   onStopDiscovery: () => void;
+  onRequestBtPermissions: () => void;
+  onEnableBluetooth: () => void;
+  onRequestBtDiscoverable: () => void;
+  onPairBtDevice: (address: string) => void;
   onBack: () => void;
 }
 
@@ -44,9 +56,15 @@ export const MultiplayerModal: React.FC<MultiplayerModalProps> = ({
   onDisconnect,
   onStartDiscovery,
   onStopDiscovery,
+  onRequestBtPermissions,
+  onEnableBluetooth,
+  onRequestBtDiscoverable,
+  onPairBtDevice,
   onBack,
 }) => {
   const nativeLan = isNativeLanAvailable();
+  const nativeBt = isNativeBluetoothAvailable();
+  const isBt = mp.mode === 'bt';
   const [hostTrack, setHostTrack] = useState<TrackId>(save.selectedTrack);
   const [joinInput, setJoinInput] = useState<string>('');
   const [copied, setCopied] = useState<boolean>(false);
@@ -104,24 +122,60 @@ export const MultiplayerModal: React.FC<MultiplayerModalProps> = ({
           </button>
           <div>
             <h2 className="text-lg sm:text-xl font-black text-white leading-tight flex items-center gap-2">
-              <Wifi className="w-5 h-5 text-sky-400 shrink-0" />
-              <span>2-Player Wi-Fi Race</span>
+              {isBt ? (
+                <>
+                  <Bluetooth className="w-5 h-5 text-indigo-400 shrink-0" />
+                  <span>2-Player Bluetooth Race</span>
+                </>
+              ) : (
+                <>
+                  <Wifi className="w-5 h-5 text-sky-400 shrink-0" />
+                  <span>2-Player Wi-Fi Race</span>
+                </>
+              )}
             </h2>
             <p className="text-xs text-slate-400">
-              {mp.mode === 'lan'
-                ? 'Direct Wi-Fi LAN between two Android phones on the same network'
-                : 'Same-track real-time multiplayer via Wi-Fi Room Code'}
+              {isBt
+                ? 'Direct phone-to-phone Bluetooth multiplayer without Wi-Fi or internet'
+                : mp.mode === 'lan'
+                  ? 'Direct Wi-Fi LAN between two Android phones on the same network'
+                  : 'Same-track real-time multiplayer via Wi-Fi Room Code'}
             </p>
           </div>
         </div>
 
-        <div className="flex items-center gap-2.5">
-          {nativeLan && !isInLobby && (
+        <div className="flex flex-wrap items-center gap-2">
+          {!isInLobby && (
+            <div className="flex items-center gap-1 p-1 bg-slate-900 border border-white/10 rounded-xl">
+              <button
+                type="button"
+                onClick={() => onSelectMode(nativeLan ? 'lan' : 'ws')}
+                className={`px-3 py-1.5 rounded-lg text-xs font-bold inline-flex items-center gap-1.5 whitespace-nowrap transition-colors ${
+                  !isBt ? 'bg-sky-500 text-slate-950' : 'text-slate-300 hover:text-white'
+                }`}
+              >
+                <Wifi className="w-3.5 h-3.5" />
+                Wi-Fi
+              </button>
+              <button
+                type="button"
+                onClick={() => onSelectMode('bt')}
+                className={`px-3 py-1.5 rounded-lg text-xs font-bold inline-flex items-center gap-1.5 whitespace-nowrap transition-colors ${
+                  isBt ? 'bg-indigo-400 text-slate-950' : 'text-slate-300 hover:text-white'
+                }`}
+              >
+                <Bluetooth className="w-3.5 h-3.5" />
+                Bluetooth
+              </button>
+            </div>
+          )}
+
+          {nativeLan && !isBt && !isInLobby && (
             <div className="flex items-center gap-1 p-1 bg-slate-900 border border-white/10 rounded-xl">
               <button
                 type="button"
                 onClick={() => onSelectMode('lan')}
-                className={`px-3 py-1.5 rounded-lg text-xs font-bold whitespace-nowrap transition-colors ${
+                className={`px-2.5 py-1.5 rounded-lg text-xs font-bold whitespace-nowrap transition-colors ${
                   mp.mode === 'lan'
                     ? 'bg-sky-500 text-slate-950'
                     : 'text-slate-300 hover:text-white'
@@ -132,7 +186,7 @@ export const MultiplayerModal: React.FC<MultiplayerModalProps> = ({
               <button
                 type="button"
                 onClick={() => onSelectMode('ws')}
-                className={`px-3 py-1.5 rounded-lg text-xs font-bold whitespace-nowrap transition-colors ${
+                className={`px-2.5 py-1.5 rounded-lg text-xs font-bold whitespace-nowrap transition-colors ${
                   mp.mode === 'ws'
                     ? 'bg-sky-500 text-slate-950'
                     : 'text-slate-300 hover:text-white'
@@ -177,11 +231,41 @@ export const MultiplayerModal: React.FC<MultiplayerModalProps> = ({
           {/* Left: Connection Info & Track Selector */}
           <div className="md:col-span-5 bg-slate-900/90 border border-white/10 rounded-xl p-4 flex flex-col justify-between gap-3">
             <div>
-              <div className="text-xs font-bold text-sky-400 mb-1">
-                {mp.role === 'host' ? 'HOSTING OVER WI-FI' : 'CONNECTED TO HOST'}
+              <div
+                className={`text-xs font-bold mb-1 ${
+                  isBt ? 'text-indigo-400' : 'text-sky-400'
+                }`}
+              >
+                {isBt
+                  ? mp.role === 'host'
+                    ? 'HOSTING OVER BLUETOOTH'
+                    : 'CONNECTED VIA BLUETOOTH'
+                  : mp.role === 'host'
+                    ? 'HOSTING OVER WI-FI'
+                    : 'CONNECTED TO HOST'}
               </div>
 
-              {mp.mode === 'lan' ? (
+              {isBt ? (
+                <div className="bg-slate-950/80 border border-white/10 rounded-xl p-3 flex items-center justify-between gap-2">
+                  <div className="min-w-0">
+                    <div className="text-[11px] font-semibold text-slate-400">
+                      BLUETOOTH DEVICE
+                    </div>
+                    <div className="text-base sm:text-lg font-black text-white truncate">
+                      {mp.btDeviceName || 'Android Phone'}
+                    </div>
+                  </div>
+                  {mp.role === 'host' && mp.phase === 'WAITING_FOR_PEER' && (
+                    <button
+                      type="button"
+                      onClick={onRequestBtDiscoverable}
+                      className="px-3 py-2 rounded-lg bg-indigo-500/20 border border-indigo-400/40 text-xs font-bold text-indigo-200 hover:bg-indigo-500/30 whitespace-nowrap shrink-0"
+                    >
+                      Make Discoverable
+                    </button>
+                  )}
+                </div>
+              ) : mp.mode === 'lan' ? (
                 <div className="bg-slate-950/80 border border-white/10 rounded-xl p-3 flex items-center justify-between gap-2">
                   <div className="min-w-0">
                     <div className="text-[11px] font-semibold text-slate-400">HOST WI-FI IP</div>
@@ -343,7 +427,9 @@ export const MultiplayerModal: React.FC<MultiplayerModalProps> = ({
                   <Loader2 className="w-5 h-5 animate-spin text-sky-400 shrink-0" />
                   <div className="text-xs font-semibold">
                     {mp.phase === 'CONNECTING'
-                      ? 'Connecting over Wi-Fi...'
+                      ? isBt
+                        ? 'Connecting via Bluetooth...'
+                        : 'Connecting over Wi-Fi...'
                       : 'Waiting for Player 2 to join...'}
                   </div>
                 </div>
@@ -375,13 +461,217 @@ export const MultiplayerModal: React.FC<MultiplayerModalProps> = ({
               <div className="w-full py-3.5 rounded-xl bg-slate-800/80 border border-white/10 text-center text-sm font-bold text-sky-300">
                 {mp.phase === 'LOBBY_READY'
                   ? 'Connected! Waiting for Host to start the race...'
-                  : 'Joining room...'}
+                  : 'Joining match...'}
               </div>
             )}
           </div>
         </div>
+      ) : isBt ? (
+        /* Bluetooth Setup View */
+        !nativeBt ? (
+          <div className="flex-1 flex items-center justify-center p-4">
+            <div className="max-w-lg w-full bg-slate-900/95 border border-indigo-400/30 rounded-2xl p-6 text-center shadow-2xl">
+              <div className="w-12 h-12 rounded-2xl bg-indigo-500/20 border border-indigo-400/35 flex items-center justify-center mx-auto mb-3">
+                <Smartphone className="w-6 h-6 text-indigo-300" />
+              </div>
+              <h3 className="text-lg font-black text-white mb-1.5">
+                Bluetooth Multiplayer Runs Inside Android APK
+              </h3>
+              <p className="text-xs text-slate-300 leading-relaxed mb-4">
+                Web browsers do not allow hosting Classic Bluetooth RFCOMM sockets or scanning/pairing
+                nearby phones directly. Install the Android APK on both phones to discover, pair,
+                host, and race over Bluetooth—or use Wi-Fi Room Code right here in the browser.
+              </p>
+              <button
+                type="button"
+                onClick={() => onSelectMode(nativeLan ? 'lan' : 'ws')}
+                className="px-5 py-3 rounded-xl bg-sky-500 text-slate-950 font-black text-sm hover:bg-sky-400 inline-flex items-center gap-2"
+              >
+                <Wifi className="w-4 h-4" />
+                Switch to Wi-Fi Room Code
+              </button>
+            </div>
+          </div>
+        ) : (
+          <div className="flex-1 flex flex-col pt-3 min-h-0 overflow-hidden gap-3">
+            {/* Permission / Adapter Status Strip */}
+            {(!mp.btHasPermissions || !mp.btEnabled) && (
+              <div className="px-4 py-3 rounded-xl bg-indigo-950/75 border border-indigo-400/40 flex flex-wrap items-center justify-between gap-3 shrink-0">
+                <div className="flex items-center gap-2.5 text-xs text-indigo-100 font-semibold">
+                  <ShieldCheck className="w-4 h-4 text-indigo-300 shrink-0" />
+                  <span>
+                    {!mp.btHasPermissions
+                      ? 'Allow Nearby Devices / Bluetooth permission to scan, pair, host, or join.'
+                      : 'Bluetooth is currently turned off on this phone.'}
+                  </span>
+                </div>
+                {!mp.btHasPermissions ? (
+                  <button
+                    type="button"
+                    onClick={onRequestBtPermissions}
+                    className="px-3.5 py-2 rounded-lg bg-indigo-400 text-slate-950 font-black text-xs hover:bg-indigo-300 whitespace-nowrap"
+                  >
+                    Allow Bluetooth
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={onEnableBluetooth}
+                    className="px-3.5 py-2 rounded-lg bg-indigo-400 text-slate-950 font-black text-xs hover:bg-indigo-300 whitespace-nowrap"
+                  >
+                    Turn On Bluetooth
+                  </button>
+                )}
+              </div>
+            )}
+
+            <div className="flex-1 grid grid-cols-1 md:grid-cols-12 gap-4 min-h-0 overflow-y-auto">
+              {/* Host via Bluetooth Column */}
+              <div className="md:col-span-5 bg-slate-900/90 border border-white/10 rounded-xl p-4 flex flex-col justify-between gap-3">
+                <div>
+                  <div className="flex items-center gap-2 mb-1">
+                    <Radio className="w-4 h-4 text-emerald-400" />
+                    <h3 className="text-base font-black text-white">Host Bluetooth Game</h3>
+                  </div>
+                  <p className="text-xs text-slate-400 mb-3">
+                    Phone name: <span className="text-slate-200 font-bold">{mp.btDeviceName || 'Android Phone'}</span>.
+                    Make discoverable if Phone 2 isn’t paired yet.
+                  </p>
+
+                  <div className="text-[11px] font-bold text-slate-400 mb-1.5">TRACK</div>
+                  <div className="grid grid-cols-2 gap-1.5 mb-3">
+                    {TRACK_ORDER.map((tid) => {
+                      const t = TRACKS[tid];
+                      const selected = hostTrack === tid;
+                      return (
+                        <button
+                          key={tid}
+                          type="button"
+                          onClick={() => setHostTrack(tid)}
+                          className={`p-2.5 rounded-xl border text-left transition-colors ${
+                            selected
+                              ? 'bg-slate-800 border-amber-400 text-white'
+                              : 'bg-slate-950/70 border-white/10 text-slate-300 hover:bg-slate-800/60'
+                          }`}
+                        >
+                          <div className="text-xs font-extrabold truncate">{t.name}</div>
+                          <div className="text-[10px] text-slate-400">
+                            Grip {Math.round(t.surfaceGrip * 100)}%
+                          </div>
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  <div className="bg-slate-950/70 border border-white/10 rounded-xl px-3 py-2 text-xs text-slate-300">
+                    Your Car: <span className="font-bold text-white">{localVehicle.name}</span>
+                  </div>
+                </div>
+
+                <div className="flex flex-col gap-2">
+                  <button
+                    type="button"
+                    onClick={onRequestBtDiscoverable}
+                    className="w-full py-2.5 rounded-xl bg-slate-800 border border-white/15 text-indigo-200 font-bold text-xs hover:bg-slate-700 flex items-center justify-center gap-2"
+                  >
+                    <Bluetooth className="w-3.5 h-3.5" />
+                    Make Phone Discoverable (5 min)
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => onHostGame(hostTrack)}
+                    className="w-full py-3 rounded-xl bg-emerald-500 text-slate-950 font-black text-sm hover:bg-emerald-400 flex items-center justify-center gap-2"
+                  >
+                    <Bluetooth className="w-4 h-4" />
+                    Host Over Bluetooth
+                  </button>
+                </div>
+              </div>
+
+              {/* Join via Bluetooth Column */}
+              <div className="md:col-span-7 bg-slate-900/90 border border-white/10 rounded-xl p-4 flex flex-col justify-between gap-3">
+                <div className="flex flex-col min-h-0 flex-1">
+                  <div className="flex items-center justify-between gap-2 mb-1">
+                    <div className="flex items-center gap-2">
+                      <Users className="w-4 h-4 text-indigo-400" />
+                      <h3 className="text-base font-black text-white">Join Bluetooth Game</h3>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={onStartDiscovery}
+                      className="px-3 py-1.5 rounded-lg bg-slate-800 border border-white/10 text-xs font-bold text-slate-200 hover:bg-slate-700 inline-flex items-center gap-1.5 whitespace-nowrap"
+                    >
+                      <RefreshCw
+                        className={`w-3.5 h-3.5 ${mp.btDiscovering ? 'animate-spin text-indigo-300' : ''}`}
+                      />
+                      {mp.btDiscovering ? 'Scanning...' : 'Scan Devices'}
+                    </button>
+                  </div>
+                  <p className="text-xs text-slate-400 mb-3">
+                    Tap <span className="text-white font-bold">Pair</span> if needed, then tap{' '}
+                    <span className="text-white font-bold">Join Race</span> on Phone 1’s device after it
+                    starts hosting.
+                  </p>
+
+                  <div className="text-[11px] font-bold text-slate-400 mb-1.5">
+                    PAIRED & NEARBY BLUETOOTH DEVICES ({mp.btDevices.length})
+                  </div>
+                  <div className="flex-1 min-h-[140px] overflow-y-auto space-y-2 pr-1">
+                    {mp.btDevices.length === 0 ? (
+                      <div className="h-full min-h-[130px] rounded-xl bg-slate-950/60 border border-white/10 flex items-center justify-center px-4 text-center text-xs text-slate-400">
+                        {mp.btDiscovering
+                          ? 'Scanning for nearby Bluetooth phones...'
+                          : 'No paired or nearby Bluetooth phones found yet. Tap Scan Devices or Make Phone Discoverable on Phone 1.'}
+                      </div>
+                    ) : (
+                      mp.btDevices.map((dev) => {
+                        const isPairing = mp.btPairingAddress === dev.address;
+                        return (
+                          <div
+                            key={dev.address}
+                            className="flex items-center justify-between gap-3 p-3 rounded-xl bg-slate-950/80 border border-white/15"
+                          >
+                            <div className="min-w-0">
+                              <div className="text-sm font-black text-white truncate">
+                                {dev.name}
+                              </div>
+                              <div className="text-xs text-slate-400 truncate tabular-nums">
+                                {dev.bonded ? 'Paired' : 'Nearby'} · {dev.address}
+                                {typeof dev.rssi === 'number' ? ` · ${dev.rssi} dBm` : ''}
+                              </div>
+                            </div>
+                            <div className="flex items-center gap-2 shrink-0">
+                              {!dev.bonded && (
+                                <button
+                                  type="button"
+                                  disabled={isPairing}
+                                  onClick={() => onPairBtDevice(dev.address)}
+                                  className="px-3 py-2 rounded-lg bg-slate-800 border border-white/15 text-slate-200 font-bold text-xs hover:bg-slate-700 inline-flex items-center gap-1 whitespace-nowrap"
+                                >
+                                  <Link2 className="w-3.5 h-3.5" />
+                                  {isPairing ? 'Pairing...' : 'Pair'}
+                                </button>
+                              )}
+                              <button
+                                type="button"
+                                onClick={() => onJoinGame({address: dev.address})}
+                                className="px-3.5 py-2 rounded-lg bg-emerald-500 text-slate-950 font-black text-xs hover:bg-emerald-400 whitespace-nowrap"
+                              >
+                                Join Race
+                              </button>
+                            </div>
+                          </div>
+                        );
+                      })
+                    )}
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        )
       ) : (
-        /* Setup View: Host Game vs Join Game */
+        /* Wi-Fi Setup View: Host Game vs Join Game */
         <div className="flex-1 grid grid-cols-1 md:grid-cols-12 gap-4 pt-3 min-h-0 overflow-y-auto">
           {/* Host Column */}
           <div className="md:col-span-5 bg-slate-900/90 border border-white/10 rounded-xl p-4 flex flex-col justify-between gap-3">

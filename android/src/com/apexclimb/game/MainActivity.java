@@ -32,7 +32,16 @@ import android.webkit.WebViewClient;
 
 import org.json.JSONObject;
 
+import android.bluetooth.BluetoothAdapter;
+import android.bluetooth.BluetoothDevice;
+import android.bluetooth.BluetoothManager;
+import android.bluetooth.BluetoothServerSocket;
+import android.bluetooth.BluetoothSocket;
+import android.content.BroadcastReceiver;
+import android.content.Context;
+import android.content.IntentFilter;
 import android.net.wifi.WifiManager;
+import org.json.JSONArray;
 import java.io.BufferedReader;
 import java.io.BufferedWriter;
 import java.io.ByteArrayOutputStream;
@@ -51,11 +60,14 @@ import java.net.NetworkInterface;
 import java.net.ServerSocket;
 import java.net.Socket;
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Enumeration;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
+import java.util.UUID;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeUnit;
 
@@ -65,12 +77,16 @@ public class MainActivity extends Activity {
     private static final int REQ_TAKE_PHOTO = 1002;
     private static final int REQ_PICK_GALLERY = 1003;
     private static final int REQ_FILE_CHOOSER = 1004;
+    private static final int REQ_BT_PERMISSIONS = 1005;
+    private static final int REQ_BT_ENABLE = 1006;
+    private static final int REQ_BT_DISCOVERABLE = 1007;
     private static final String KEY_PENDING_PHOTO_PATH = "pending_photo_path";
 
     private WebView webView;
     private String pendingCameraFilePath;
     private ValueCallback<Uri[]> fileChooserCallback;
     private AndroidWifiBridge wifiBridge;
+    private AndroidBluetoothBridge bluetoothBridge;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -102,8 +118,10 @@ public class MainActivity extends Activity {
         settings.setMixedContentMode(WebSettings.MIXED_CONTENT_ALWAYS_ALLOW);
 
         wifiBridge = new AndroidWifiBridge();
+        bluetoothBridge = new AndroidBluetoothBridge();
         webView.addJavascriptInterface(new AndroidDriverBridge(), "AndroidDriverBridge");
         webView.addJavascriptInterface(wifiBridge, "AndroidWifiBridge");
+        webView.addJavascriptInterface(bluetoothBridge, "AndroidBluetoothBridge");
         webView.setWebViewClient(new LocalAssetWebViewClient(getAssets()));
         webView.setWebChromeClient(new WebChromeClient() {
             @Override
@@ -173,6 +191,9 @@ public class MainActivity extends Activity {
     protected void onDestroy() {
         if (wifiBridge != null) {
             wifiBridge.stopAll();
+        }
+        if (bluetoothBridge != null) {
+            bluetoothBridge.stopAll();
         }
         if (webView != null) {
             webView.destroy();
@@ -274,12 +295,33 @@ public class MainActivity extends Activity {
             } else {
                 notifyJsError("Camera permission was denied.");
             }
+            return;
+        }
+        if (requestCode == REQ_BT_PERMISSIONS) {
+            boolean allGranted = grantResults.length > 0;
+            for (int res : grantResults) {
+                if (res != PackageManager.PERMISSION_GRANTED) {
+                    allGranted = false;
+                    break;
+                }
+            }
+            emitBtEvent("permissions_result", allGranted ? "granted" : "denied");
         }
     }
 
     @Override
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
+
+        if (requestCode == REQ_BT_ENABLE) {
+            emitBtEvent("bt_enabled", resultCode == RESULT_OK ? "true" : "false");
+            return;
+        }
+
+        if (requestCode == REQ_BT_DISCOVERABLE) {
+            emitBtEvent("discoverable", resultCode > 0 ? "true" : "false");
+            return;
+        }
 
         if (requestCode == REQ_FILE_CHOOSER) {
             if (fileChooserCallback != null) {
@@ -816,6 +858,531 @@ public class MainActivity extends Activity {
             if (serverSocket != null) {
                 try { serverSocket.close(); } catch (Exception ignored) {}
                 serverSocket = null;
+            }
+        }
+    }
+
+    private void emitBtEvent(final String eventName, final String payloadJson) {
+        runOnUiThread(() -> {
+            if (webView == null) return;
+            String ev = JSONObject.quote(eventName);
+            String pl = JSONObject.quote(payloadJson == null ? "" : payloadJson);
+            webView.evaluateJavascript(
+                "window.__onNativeBtEvent && window.__onNativeBtEvent(" + ev + "," + pl + ");",
+                null
+            );
+        });
+    }
+
+    private void emitBtMessage(final String messageJson) {
+        runOnUiThread(() -> {
+            if (webView == null) return;
+            String quoted = JSONObject.quote(messageJson);
+            webView.evaluateJavascript(
+                "window.__onNativeBtMessage && window.__onNativeBtMessage(" + quoted + ");",
+                null
+            );
+        });
+    }
+
+    private void emitBtDeviceFound(final String deviceJson) {
+        runOnUiThread(() -> {
+            if (webView == null) return;
+            String quoted = JSONObject.quote(deviceJson);
+            webView.evaluateJavascript(
+                "window.__onNativeBtDeviceFound && window.__onNativeBtDeviceFound(" + quoted + ");",
+                null
+            );
+        });
+    }
+
+    private void emitBtPairState(final String address, final String state) {
+        runOnUiThread(() -> {
+            if (webView == null) return;
+            String addrQ = JSONObject.quote(address == null ? "" : address);
+            String stateQ = JSONObject.quote(state == null ? "" : state);
+            webView.evaluateJavascript(
+                "window.__onNativeBtPairState && window.__onNativeBtPairState(" + addrQ + "," + stateQ + ");",
+                null
+            );
+        });
+    }
+
+    private class AndroidBluetoothBridge {
+        private final UUID APEX_BT_UUID = UUID.fromString("8a4f2c10-6b3e-4d91-9f2a-3c7e8b104219");
+        private static final String SERVICE_NAME = "ApexClimbBT";
+
+        private volatile boolean active = false;
+        private volatile boolean receiverRegistered = false;
+        private BluetoothServerSocket btServerSocket;
+        private BluetoothSocket btSocket;
+        private final LinkedBlockingQueue<String> sendQueue = new LinkedBlockingQueue<>(128);
+
+        private final BroadcastReceiver btReceiver = new BroadcastReceiver() {
+            @Override
+            public void onReceive(Context context, Intent intent) {
+                String action = intent.getAction();
+                if (BluetoothDevice.ACTION_FOUND.equals(action)) {
+                    BluetoothDevice device = intent.getParcelableExtra(BluetoothDevice.EXTRA_DEVICE);
+                    if (device == null) return;
+                    try {
+                        String addr = device.getAddress();
+                        if (addr == null || addr.isEmpty()) return;
+                        String name = device.getName();
+                        boolean bonded = device.getBondState() == BluetoothDevice.BOND_BONDED;
+                        short rssi = intent.getShortExtra(BluetoothDevice.EXTRA_RSSI, Short.MIN_VALUE);
+
+                        JSONObject obj = new JSONObject();
+                        obj.put("name", (name != null && !name.isEmpty()) ? name : "Bluetooth Device (" + addr + ")");
+                        obj.put("address", addr);
+                        obj.put("bonded", bonded);
+                        if (rssi != Short.MIN_VALUE) {
+                            obj.put("rssi", (int) rssi);
+                        }
+                        emitBtDeviceFound(obj.toString());
+                    } catch (SecurityException ignored) {
+                    } catch (Exception ignored) {
+                    }
+                } else if (BluetoothAdapter.ACTION_DISCOVERY_FINISHED.equals(action)) {
+                    emitBtEvent("discovery_finished", "");
+                } else if (BluetoothDevice.ACTION_BOND_STATE_CHANGED.equals(action)) {
+                    BluetoothDevice device = intent.getParcelableExtra(BluetoothDevice.EXTRA_DEVICE);
+                    if (device == null) return;
+                    int bondState = intent.getIntExtra(BluetoothDevice.EXTRA_BOND_STATE, BluetoothDevice.BOND_NONE);
+                    String stateStr = bondState == BluetoothDevice.BOND_BONDED
+                        ? "bonded"
+                        : bondState == BluetoothDevice.BOND_BONDING
+                            ? "bonding"
+                            : "none";
+                    emitBtPairState(device.getAddress(), stateStr);
+                }
+            }
+        };
+
+        private BluetoothAdapter getAdapter() {
+            BluetoothManager bm = (BluetoothManager) getSystemService(Context.BLUETOOTH_SERVICE);
+            return bm != null ? bm.getAdapter() : BluetoothAdapter.getDefaultAdapter();
+        }
+
+        private boolean hasBtPermissionsInternal() {
+            if (Build.VERSION.SDK_INT >= 31) {
+                return checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT) == PackageManager.PERMISSION_GRANTED
+                    && checkSelfPermission(Manifest.permission.BLUETOOTH_SCAN) == PackageManager.PERMISSION_GRANTED;
+            }
+            return checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED;
+        }
+
+        private void ensureReceiverRegistered() {
+            if (receiverRegistered) return;
+            IntentFilter filter = new IntentFilter();
+            filter.addAction(BluetoothDevice.ACTION_FOUND);
+            filter.addAction(BluetoothAdapter.ACTION_DISCOVERY_FINISHED);
+            filter.addAction(BluetoothDevice.ACTION_BOND_STATE_CHANGED);
+            try {
+                if (Build.VERSION.SDK_INT >= 33) {
+                    registerReceiver(btReceiver, filter, Context.RECEIVER_EXPORTED);
+                } else {
+                    registerReceiver(btReceiver, filter);
+                }
+                receiverRegistered = true;
+            } catch (Exception ignored) {
+            }
+        }
+
+        @JavascriptInterface
+        public boolean isNativeAvailable() {
+            return true;
+        }
+
+        @JavascriptInterface
+        public String getStatus() {
+            JSONObject obj = new JSONObject();
+            BluetoothAdapter adapter = getAdapter();
+            boolean supported = adapter != null;
+            boolean hasPerms = hasBtPermissionsInternal();
+            boolean enabled = false;
+            String deviceName = "Android Phone";
+            if (adapter != null) {
+                try {
+                    enabled = adapter.isEnabled();
+                    if (hasPerms) {
+                        String n = adapter.getName();
+                        if (n != null && !n.isEmpty()) deviceName = n;
+                    }
+                } catch (SecurityException ignored) {
+                }
+            }
+            try {
+                obj.put("supported", supported);
+                obj.put("enabled", enabled);
+                obj.put("hasPermissions", hasPerms);
+                obj.put("deviceName", deviceName);
+            } catch (Exception ignored) {
+            }
+            return obj.toString();
+        }
+
+        @JavascriptInterface
+        public void requestPermissions() {
+            runOnUiThread(() -> {
+                if (hasBtPermissionsInternal()) {
+                    emitBtEvent("permissions_result", "granted");
+                    return;
+                }
+                List<String> needed = new ArrayList<>();
+                if (Build.VERSION.SDK_INT >= 31) {
+                    if (checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT) != PackageManager.PERMISSION_GRANTED) {
+                        needed.add(Manifest.permission.BLUETOOTH_CONNECT);
+                    }
+                    if (checkSelfPermission(Manifest.permission.BLUETOOTH_SCAN) != PackageManager.PERMISSION_GRANTED) {
+                        needed.add(Manifest.permission.BLUETOOTH_SCAN);
+                    }
+                    if (checkSelfPermission(Manifest.permission.BLUETOOTH_ADVERTISE) != PackageManager.PERMISSION_GRANTED) {
+                        needed.add(Manifest.permission.BLUETOOTH_ADVERTISE);
+                    }
+                } else {
+                    if (checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) != PackageManager.PERMISSION_GRANTED) {
+                        needed.add(Manifest.permission.ACCESS_FINE_LOCATION);
+                    }
+                }
+                if (needed.isEmpty()) {
+                    emitBtEvent("permissions_result", "granted");
+                } else {
+                    MainActivity.this.requestPermissions(needed.toArray(new String[0]), REQ_BT_PERMISSIONS);
+                }
+            });
+        }
+
+        @JavascriptInterface
+        public void enableBluetooth() {
+            runOnUiThread(() -> {
+                BluetoothAdapter adapter = getAdapter();
+                if (adapter == null) {
+                    emitBtEvent("error", "Bluetooth is not supported on this device.");
+                    return;
+                }
+                if (!hasBtPermissionsInternal()) {
+                    requestPermissions();
+                    return;
+                }
+                try {
+                    if (adapter.isEnabled()) {
+                        emitBtEvent("bt_enabled", "true");
+                        return;
+                    }
+                    Intent enableIntent = new Intent(BluetoothAdapter.ACTION_REQUEST_ENABLE);
+                    startActivityForResult(enableIntent, REQ_BT_ENABLE);
+                } catch (SecurityException e) {
+                    emitBtEvent("error", "Bluetooth permission is required.");
+                } catch (Exception e) {
+                    emitBtEvent("error", "Unable to prompt Bluetooth enable.");
+                }
+            });
+        }
+
+        @JavascriptInterface
+        public void requestDiscoverable() {
+            runOnUiThread(() -> {
+                if (!hasBtPermissionsInternal()) {
+                    requestPermissions();
+                    return;
+                }
+                try {
+                    Intent discoverableIntent = new Intent(BluetoothAdapter.ACTION_REQUEST_DISCOVERABLE);
+                    discoverableIntent.putExtra(BluetoothAdapter.EXTRA_DISCOVERABLE_DURATION, 300);
+                    startActivityForResult(discoverableIntent, REQ_BT_DISCOVERABLE);
+                } catch (SecurityException e) {
+                    emitBtEvent("error", "Bluetooth advertise permission is required.");
+                } catch (Exception e) {
+                    emitBtEvent("error", "Could not make device discoverable.");
+                }
+            });
+        }
+
+        @JavascriptInterface
+        public String getPairedDevices() {
+            JSONArray arr = new JSONArray();
+            BluetoothAdapter adapter = getAdapter();
+            if (adapter == null || !hasBtPermissionsInternal()) return arr.toString();
+            try {
+                Set<BluetoothDevice> bonded = adapter.getBondedDevices();
+                if (bonded != null) {
+                    for (BluetoothDevice dev : bonded) {
+                        JSONObject obj = new JSONObject();
+                        String n = dev.getName();
+                        obj.put("name", (n != null && !n.isEmpty()) ? n : dev.getAddress());
+                        obj.put("address", dev.getAddress());
+                        obj.put("bonded", true);
+                        arr.put(obj);
+                    }
+                }
+            } catch (SecurityException ignored) {
+            } catch (Exception ignored) {
+            }
+            return arr.toString();
+        }
+
+        @JavascriptInterface
+        public void startDiscovery() {
+            BluetoothAdapter adapter = getAdapter();
+            if (adapter == null) {
+                emitBtEvent("error", "Bluetooth is not supported on this device.");
+                return;
+            }
+            if (!hasBtPermissionsInternal()) {
+                requestPermissions();
+                return;
+            }
+            try {
+                if (!adapter.isEnabled()) {
+                    emitBtEvent("error", "Please turn on Bluetooth first.");
+                    return;
+                }
+                ensureReceiverRegistered();
+                if (adapter.isDiscovering()) {
+                    adapter.cancelDiscovery();
+                }
+                boolean started = adapter.startDiscovery();
+                if (!started) {
+                    emitBtEvent("error", "Could not start Bluetooth device scan.");
+                }
+            } catch (SecurityException e) {
+                emitBtEvent("error", "Bluetooth scan permission denied.");
+            }
+        }
+
+        @JavascriptInterface
+        public void stopDiscovery() {
+            BluetoothAdapter adapter = getAdapter();
+            if (adapter != null && hasBtPermissionsInternal()) {
+                try {
+                    if (adapter.isDiscovering()) {
+                        adapter.cancelDiscovery();
+                    }
+                } catch (SecurityException ignored) {
+                }
+            }
+        }
+
+        @JavascriptInterface
+        public void pairDevice(final String address) {
+            BluetoothAdapter adapter = getAdapter();
+            if (adapter == null || !hasBtPermissionsInternal() || address == null) return;
+            try {
+                ensureReceiverRegistered();
+                if (adapter.isDiscovering()) {
+                    adapter.cancelDiscovery();
+                }
+                BluetoothDevice dev = adapter.getRemoteDevice(address.trim());
+                if (dev.getBondState() == BluetoothDevice.BOND_BONDED) {
+                    emitBtPairState(address, "bonded");
+                    return;
+                }
+                boolean started = dev.createBond();
+                if (!started) {
+                    emitBtPairState(address, "none");
+                    emitBtEvent("error", "Could not start Bluetooth pairing.");
+                }
+            } catch (SecurityException e) {
+                emitBtEvent("error", "Bluetooth permission is required to pair.");
+            } catch (Exception e) {
+                emitBtEvent("error", "Invalid Bluetooth device address.");
+            }
+        }
+
+        @JavascriptInterface
+        public void startHost() {
+            stopAll();
+            BluetoothAdapter adapter = getAdapter();
+            if (adapter == null) {
+                emitBtEvent("error", "Bluetooth is not supported on this device.");
+                return;
+            }
+            if (!hasBtPermissionsInternal()) {
+                requestPermissions();
+                return;
+            }
+            try {
+                if (!adapter.isEnabled()) {
+                    emitBtEvent("error", "Turn on Bluetooth before hosting.");
+                    return;
+                }
+                if (adapter.isDiscovering()) {
+                    adapter.cancelDiscovery();
+                }
+                btServerSocket = adapter.listenUsingRfcommWithServiceRecord(SERVICE_NAME, APEX_BT_UUID);
+            } catch (SecurityException e) {
+                emitBtEvent("error", "Bluetooth permission denied.");
+                return;
+            } catch (IOException e) {
+                emitBtEvent("error", "Failed to open Bluetooth host channel.");
+                return;
+            }
+
+            active = true;
+            String devName = "Host Phone";
+            try {
+                if (adapter.getName() != null && !adapter.getName().isEmpty()) {
+                    devName = adapter.getName();
+                }
+            } catch (SecurityException ignored) {
+            }
+            emitBtEvent("hosted", devName);
+
+            new Thread(() -> {
+                try {
+                    BluetoothServerSocket ss = btServerSocket;
+                    if (ss == null) return;
+                    BluetoothSocket client = ss.accept();
+                    try { ss.close(); } catch (Exception ignored) {}
+                    btServerSocket = null;
+                    if (!active || client == null) {
+                        if (client != null) client.close();
+                        return;
+                    }
+                    btSocket = client;
+                    String peerName = "Player 2";
+                    try {
+                        if (client.getRemoteDevice() != null && client.getRemoteDevice().getName() != null) {
+                            peerName = client.getRemoteDevice().getName();
+                        }
+                    } catch (SecurityException ignored) {
+                    }
+                    emitBtEvent("peer_connected", peerName);
+                    startBluetoothLoops(client);
+                } catch (Exception e) {
+                    if (active) {
+                        active = false;
+                        emitBtEvent("error", "Bluetooth host stopped waiting.");
+                    }
+                }
+            }, "ApexBtAccept").start();
+        }
+
+        @JavascriptInterface
+        public void connectToDevice(final String address) {
+            stopAll();
+            BluetoothAdapter adapter = getAdapter();
+            if (adapter == null) {
+                emitBtEvent("error", "Bluetooth is not supported on this device.");
+                return;
+            }
+            if (!hasBtPermissionsInternal()) {
+                requestPermissions();
+                return;
+            }
+            if (address == null || address.trim().isEmpty()) {
+                emitBtEvent("error", "Select a Bluetooth device first.");
+                return;
+            }
+
+            active = true;
+            new Thread(() -> {
+                try {
+                    if (adapter.isDiscovering()) {
+                        adapter.cancelDiscovery();
+                    }
+                    BluetoothDevice dev = adapter.getRemoteDevice(address.trim());
+                    BluetoothSocket sock = dev.createRfcommSocketToServiceRecord(APEX_BT_UUID);
+                    sock.connect();
+                    if (!active) {
+                        sock.close();
+                        return;
+                    }
+                    btSocket = sock;
+                    String peerName = address.trim();
+                    try {
+                        if (dev.getName() != null && !dev.getName().isEmpty()) {
+                            peerName = dev.getName();
+                        }
+                    } catch (SecurityException ignored) {
+                    }
+                    emitBtEvent("connected", peerName);
+                    startBluetoothLoops(sock);
+                } catch (SecurityException e) {
+                    if (active) {
+                        active = false;
+                        emitBtEvent("error", "Bluetooth connect permission denied.");
+                    }
+                } catch (Exception e) {
+                    if (active) {
+                        active = false;
+                        emitBtEvent("error", "Could not connect. Make sure Host started Bluetooth game & devices are paired.");
+                    }
+                }
+            }, "ApexBtConnect").start();
+        }
+
+        private void startBluetoothLoops(final BluetoothSocket sock) {
+            sendQueue.clear();
+
+            new Thread(() -> {
+                try {
+                    BufferedWriter writer = new BufferedWriter(
+                        new OutputStreamWriter(sock.getOutputStream(), StandardCharsets.UTF_8)
+                    );
+                    while (active && sock.isConnected()) {
+                        String line = sendQueue.poll(250, TimeUnit.MILLISECONDS);
+                        if (line != null) {
+                            writer.write(line);
+                            writer.write('\n');
+                            while ((line = sendQueue.poll()) != null) {
+                                writer.write(line);
+                                writer.write('\n');
+                            }
+                            writer.flush();
+                        }
+                    }
+                } catch (Exception ignored) {
+                }
+            }, "ApexBtWriter").start();
+
+            new Thread(() -> {
+                try {
+                    BufferedReader reader = new BufferedReader(
+                        new InputStreamReader(sock.getInputStream(), StandardCharsets.UTF_8)
+                    );
+                    String line;
+                    while (active && (line = reader.readLine()) != null) {
+                        if (!line.isEmpty()) {
+                            emitBtMessage(line);
+                        }
+                    }
+                } catch (Exception ignored) {
+                } finally {
+                    if (active) {
+                        active = false;
+                        emitBtEvent("disconnected", "Bluetooth player disconnected.");
+                    }
+                }
+            }, "ApexBtReader").start();
+        }
+
+        @JavascriptInterface
+        public void sendMessage(final String json) {
+            if (!active || btSocket == null || json == null) return;
+            if (!sendQueue.offer(json)) {
+                sendQueue.poll();
+                sendQueue.offer(json);
+            }
+        }
+
+        @JavascriptInterface
+        public void stopAll() {
+            active = false;
+            stopDiscovery();
+            if (receiverRegistered) {
+                try { unregisterReceiver(btReceiver); } catch (Exception ignored) {}
+                receiverRegistered = false;
+            }
+            sendQueue.clear();
+            if (btSocket != null) {
+                try { btSocket.close(); } catch (Exception ignored) {}
+                btSocket = null;
+            }
+            if (btServerSocket != null) {
+                try { btServerSocket.close(); } catch (Exception ignored) {}
+                btServerSocket = null;
             }
         }
     }

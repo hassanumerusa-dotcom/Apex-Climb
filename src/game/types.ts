@@ -141,8 +141,15 @@ export interface InputState {
   brake: boolean;
 }
 
-export type MultiplayerTransportMode = 'lan' | 'ws';
+export type MultiplayerTransportMode = 'lan' | 'ws' | 'bt';
 export type MultiplayerRole = 'host' | 'guest';
+
+export interface BluetoothDeviceEntry {
+  name: string;
+  address: string;
+  bonded: boolean;
+  rssi?: number;
+}
 
 export interface MultiplayerPlayerProfile {
   name: string;
@@ -202,6 +209,7 @@ export interface DiscoveredHost {
   code?: string;
   ip?: string;
   port?: number;
+  address?: string;
   lastSeen: number;
 }
 
