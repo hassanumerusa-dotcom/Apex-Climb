@@ -1,6 +1,6 @@
 import {useCallback, useEffect, useRef, useState} from 'react';
 import {ChangeDriverModal} from './components/ChangeDriverModal';
-import {GameCanvas} from './components/GameCanvas';
+import {GameActionCallbacks, GameCanvas} from './components/GameCanvas';
 import {GameHUD} from './components/GameHUD';
 import {GameOverModal} from './components/GameOverModal';
 import {GarageModal} from './components/GarageModal';
@@ -10,7 +10,16 @@ import {SettingsModal} from './components/SettingsModal';
 import {TitleScreen} from './components/TitleScreen';
 import {TrackSelectModal} from './components/TrackSelectModal';
 import {gameAudio} from './game/audio';
-import {getUpgradeCost, MAX_UPGRADE_LEVEL, TRACKS, VEHICLES} from './game/data';
+import {
+  DEFAULT_VEHICLE_ID,
+  getUpgradeCost,
+  INITIAL_NITRO_STOCK,
+  MAX_NITRO_PER_GAME,
+  MAX_UPGRADE_LEVEL,
+  NITRO_BOOST_COST,
+  TRACKS,
+  VEHICLES,
+} from './game/data';
 import {
   compressDriverPhotoForNetwork,
   getNativeBluetoothStatus,
@@ -48,6 +57,7 @@ export default function App() {
   const [screen, setScreen] = useState<GameScreen>('TITLE_MENU');
   const [runKey, setRunKey] = useState<number>(1);
   const [gameOverSummary, setGameOverSummary] = useState<GameOverSummary | null>(null);
+  const initialVehicle = VEHICLES[save.selectedVehicle] ?? VEHICLES[DEFAULT_VEHICLE_ID];
   const [hud, setHud] = useState<HudSnapshot>({
     distance: 0,
     bestDistance: save.bestDistances[save.selectedTrack] ?? 0,
@@ -60,6 +70,20 @@ export default function App() {
     flipsInRun: 0,
     lowFuel: false,
     difficultyLevel: 1,
+    nitroStock: INITIAL_NITRO_STOCK,
+    nitroUsed: 0,
+    nitroMaxPerGame: MAX_NITRO_PER_GAME,
+    nitroCollectedTotal: INITIAL_NITRO_STOCK,
+    nitroCost: NITRO_BOOST_COST,
+    nitroActiveRatio: 0,
+    nitroRechargeRatio: 1,
+    nitroCanRecharge: true,
+    nitroBlockedReason: save.coins >= NITRO_BOOST_COST ? 'ready' : 'no_coins',
+    abilityName: initialVehicle.ability.name,
+    abilityType: initialVehicle.ability.type,
+    abilityActiveRatio: 0,
+    abilityCooldownRatio: 1,
+    abilityReady: true,
   });
 
   // Multiplayer state
@@ -100,6 +124,10 @@ export default function App() {
 
   const inputRef = useRef<InputState>({gas: false, brake: false});
   const botInputRef = useRef<InputState>({gas: false, brake: false});
+  const actionRef = useRef<GameActionCallbacks>({
+    triggerNitro: () => {},
+    triggerAbility: () => {},
+  });
   const screenRef = useRef<GameScreen>(screen);
   screenRef.current = screen;
 
@@ -117,7 +145,7 @@ export default function App() {
     countdownTimersRef.current = [];
   }, []);
 
-  // Build compressed profile for Wi-Fi network sharing
+  // Build compressed profile for Wi-Fi / Bluetooth sharing
   const buildLocalProfile = useCallback(async (): Promise<MultiplayerPlayerProfile> => {
     const netPhoto = await compressDriverPhotoForNetwork(customDriverPhoto);
     return {
@@ -238,6 +266,14 @@ export default function App() {
     }
   }, []);
 
+  const handleSpendBankCoins = useCallback((amount: number) => {
+    if (amount <= 0) return;
+    setSave((prev) => ({
+      ...prev,
+      coins: Math.max(0, prev.coins - amount),
+    }));
+  }, []);
+
   const startRace = useCallback(() => {
     gameAudio.unlock();
     gameAudio.playClick();
@@ -347,13 +383,23 @@ export default function App() {
     []
   );
 
-  // Keyboard controls + blur safety + Android background pause
+  // Keyboard controls + Nitro / Ability triggers + blur safety
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'ArrowRight' || e.key === 'd' || e.key === 'D') {
         inputRef.current.gas = true;
       } else if (e.key === 'ArrowLeft' || e.key === 'a' || e.key === 'A') {
         inputRef.current.brake = true;
+      } else if (e.key === 'n' || e.key === 'N' || e.key === 'Shift') {
+        if (!e.repeat && screenRef.current === 'PLAYING') {
+          e.preventDefault();
+          actionRef.current.triggerNitro();
+        }
+      } else if (e.key === 'e' || e.key === 'E' || e.key === 'w' || e.key === 'W' || e.key === 'ArrowUp') {
+        if (!e.repeat && screenRef.current === 'PLAYING') {
+          e.preventDefault();
+          actionRef.current.triggerAbility();
+        }
       } else if (e.key === 'Escape' || e.key === 'p' || e.key === 'P') {
         if (screenRef.current === 'PLAYING') {
           pauseRace();
@@ -361,7 +407,12 @@ export default function App() {
           resumeRace();
         }
       } else if (e.key === 'Enter' || e.key === ' ') {
-        if (
+        if (e.key === ' ' && screenRef.current === 'PLAYING') {
+          if (!e.repeat) {
+            e.preventDefault();
+            actionRef.current.triggerNitro();
+          }
+        } else if (
           !mpSnapRef.current.active &&
           (screenRef.current === 'TITLE_MENU' || screenRef.current === 'GAME_OVER')
         ) {
@@ -570,12 +621,14 @@ export default function App() {
         botMode={save.botMode}
         inputRef={inputRef}
         botInputRef={botInputRef}
+        actionRef={actionRef}
         isMultiplayer={mpSnap.active}
         countdownActive={countdownActive}
         remoteTrackerRef={remoteTrackerRef}
         remoteDriverPhoto={mpSnap.peerProfile?.driverPhoto ?? null}
         followRemote={followRemote}
         onEmitMultiplayerState={handleEmitMpState}
+        onSpendBankCoins={handleSpendBankCoins}
         onHudUpdate={handleHudUpdate}
         onGameOver={handleGameOver}
       />
@@ -588,13 +641,6 @@ export default function App() {
           onOpenMultiplayer={() => {
             gameAudio.unlock();
             gameAudio.playClick();
-            mpManagerRef.current?.setMode(isNativeLanAvailable() ? 'lan' : 'ws');
-            setScreen('MULTIPLAYER_LOBBY');
-          }}
-          onOpenBluetooth={() => {
-            gameAudio.unlock();
-            gameAudio.playClick();
-            mpManagerRef.current?.setMode('bt');
             setScreen('MULTIPLAYER_LOBBY');
           }}
           onOpenChangeDriver={() => {
@@ -693,6 +739,7 @@ export default function App() {
       {screen === 'GARAGE' && (
         <GarageModal
           save={save}
+          customDriverPhoto={customDriverPhoto}
           onSelectVehicle={selectVehicle}
           onUnlockVehicle={unlockVehicle}
           onUpgrade={upgradeVehicle}
@@ -770,6 +817,8 @@ export default function App() {
           onToggleMute={toggleMute}
           onToggleMusic={toggleMusic}
           onToggleBotMode={toggleBotMode}
+          onTriggerNitro={() => actionRef.current.triggerNitro()}
+          onTriggerAbility={() => actionRef.current.triggerAbility()}
         />
       )}
 

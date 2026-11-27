@@ -120,7 +120,7 @@ export class ExpertBotController {
     const diffFactor = getDifficultyProgress(sim.maxDistance);
     const effGrip = cfg.baseGrip * track.surfaceGrip * (1 + tireLvl * 0.14) * (1 - diffFactor * 0.14);
 
-    const isSports = cfg.category === 'sports';
+    const isSports = cfg.category === 'sports' || cfg.category === 'supercar';
     const effGrav = track.gravity + (isSports ? Math.min(7.5, Math.abs(sim.v.vx) * 0.28) : 0);
     const airAlpha = cfg.airPitchTorque / cfg.inertia;
     const airDampingRate = Math.max(0.55, 0.9 - diffFactor * 0.25) / cfg.inertia;
@@ -128,9 +128,9 @@ export class ExpertBotController {
       Math.sqrt((cfg.suspensionTravel * effStiffness) / cfg.mass) * (1 + suspLvl * 0.06);
 
     const isRwd = cfg.driveType === 'RWD';
-    const isHeavyTruck = cfg.id === 'monster';
+    const isHeavyTruck = cfg.category === 'monster' || cfg.wheelRadius >= 0.62;
     const isBike = cfg.id === 'bike';
-    const isBuggy = cfg.id === 'buggy';
+    const isBuggy = cfg.id === 'buggy' || cfg.visualStyle === 'pogo' || cfg.visualStyle === 'baja';
     const isLowGravity = track.gravity < 8.0;
     const wheelbase = cfg.frontWheelX - cfg.rearWheelX;
     const headClearNeeded = -cfg.driverOffsetY + 0.35 + cfg.headClearanceRadius + 0.42;

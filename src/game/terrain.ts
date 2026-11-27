@@ -2,7 +2,7 @@ import {TrackConfig} from './types';
 
 export interface CollectibleItem {
   id: number;
-  kind: 'coin' | 'fuel';
+  kind: 'coin' | 'fuel' | 'nitro';
   x: number;
   y: number;
   value: number;
@@ -29,6 +29,7 @@ export class TerrainWorld {
   private items: CollectibleItem[] = [];
   private nextItemId = 1;
   private nextFuelX = 125;
+  private nextNitroX = 68;
 
   constructor(track: TrackConfig) {
     this.track = track;
@@ -41,6 +42,7 @@ export class TerrainWorld {
             ? 93.7
             : 141.1;
     this.nextFuelX = track.fuelIntervalMeters * 0.82;
+    this.nextNitroX = 68;
     this.ensureGeneratedUntil(260);
   }
 
@@ -156,6 +158,21 @@ export class TerrainWorld {
       const diff = getDifficultyProgress(fx);
       const distBonus = diff * 68;
       this.nextFuelX += this.track.fuelIntervalMeters + distBonus;
+    }
+
+    // Spawn Nitro Canisters periodically along the course
+    while (this.nextNitroX < endX) {
+      const nx = this.nextNitroX;
+      const ny = this.getHeight(nx) + 0.9;
+      this.items.push({
+        id: this.nextItemId++,
+        kind: 'nitro',
+        x: nx,
+        y: ny,
+        value: 1,
+        collected: false,
+      });
+      this.nextNitroX += 95 + this.pseudoRandom(nx * 0.19) * 35;
     }
   }
 

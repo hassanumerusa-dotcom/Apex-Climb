@@ -1,7 +1,7 @@
 import React, {useEffect, useRef} from 'react';
 import {gameAudio} from '../game/audio';
 import {ExpertBotController} from '../game/bot';
-import {TRACKS, VEHICLES} from '../game/data';
+import {DEFAULT_VEHICLE_ID, TRACKS, VEHICLES} from '../game/data';
 import {RemoteCarTracker} from '../game/multiplayer';
 import {GameSimulation} from '../game/physics';
 import {GameRenderer} from '../game/renderer';
@@ -16,6 +16,11 @@ import {
   VehicleId,
 } from '../game/types';
 
+export interface GameActionCallbacks {
+  triggerNitro: () => void;
+  triggerAbility: () => void;
+}
+
 interface GameCanvasProps {
   screen: GameScreen;
   runKey: number;
@@ -28,6 +33,7 @@ interface GameCanvasProps {
   botMode: boolean;
   inputRef: React.MutableRefObject<InputState>;
   botInputRef?: React.MutableRefObject<InputState>;
+  actionRef?: React.MutableRefObject<GameActionCallbacks>;
   // Multiplayer props
   isMultiplayer?: boolean;
   countdownActive?: boolean;
@@ -35,6 +41,7 @@ interface GameCanvasProps {
   remoteDriverPhoto?: string | null;
   followRemote?: boolean;
   onEmitMultiplayerState?: (pkt: Omit<MultiplayerStatePacket, 'type' | 'seq' | 't'>) => void;
+  onSpendBankCoins?: (amount: number) => void;
   onHudUpdate: (hud: HudSnapshot) => void;
   onGameOver: (summary: GameOverSummary) => void;
 }
@@ -51,12 +58,14 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
   botMode,
   inputRef,
   botInputRef,
+  actionRef,
   isMultiplayer = false,
   countdownActive = false,
   remoteTrackerRef,
   remoteDriverPhoto = null,
   followRemote = false,
   onEmitMultiplayerState,
+  onSpendBankCoins,
   onHudUpdate,
   onGameOver,
 }) => {
@@ -75,6 +84,8 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
   const countdownActiveRef = useRef<boolean>(countdownActive);
   const followRemoteRef = useRef<boolean>(followRemote);
   const emitMpRef = useRef(onEmitMultiplayerState);
+  const spendBankCoinsRef = useRef(onSpendBankCoins);
+  const hudUpdateRef = useRef(onHudUpdate);
 
   screenRef.current = screen;
   totalCoinsRef.current = totalCoins;
@@ -84,15 +95,40 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
   countdownActiveRef.current = countdownActive;
   followRemoteRef.current = followRemote;
   emitMpRef.current = onEmitMultiplayerState;
+  spendBankCoinsRef.current = onSpendBankCoins;
+  hudUpdateRef.current = onHudUpdate;
+
+  // Bind instantaneous Nitro Boost and Special Ability triggers without React re-render lag
+  useEffect(() => {
+    if (!actionRef) return;
+    actionRef.current = {
+      triggerNitro: () => {
+        const sim = simRef.current;
+        if (!sim || countdownActiveRef.current || screenRef.current !== 'PLAYING') return;
+        const res = sim.triggerNitro(totalCoinsRef.current);
+        if (res.activated) {
+          if (res.bankDeducted > 0) {
+            spendBankCoinsRef.current?.(res.bankDeducted);
+          }
+          const remainingBank = Math.max(0, totalCoinsRef.current - res.bankDeducted);
+          hudUpdateRef.current(sim.getHudSnapshot(remainingBank + sim.runCoins));
+        }
+      },
+      triggerAbility: () => {
+        const sim = simRef.current;
+        if (!sim || countdownActiveRef.current || screenRef.current !== 'PLAYING') return;
+        if (sim.triggerAbility()) {
+          hudUpdateRef.current(sim.getHudSnapshot(totalCoinsRef.current + sim.runCoins));
+        }
+      },
+    };
+  }, [actionRef]);
 
   // Initialize / reset simulation whenever runKey, vehicleId, trackId, or upgrades change
   useEffect(() => {
-    const sim = new GameSimulation(
-      VEHICLES[vehicleId],
-      TRACKS[trackId],
-      upgrades,
-      bestDistance
-    );
+    const vehicleCfg = VEHICLES[vehicleId] ?? VEHICLES[DEFAULT_VEHICLE_ID];
+    const trackCfg = TRACKS[trackId] ?? TRACKS.countryside;
+    const sim = new GameSimulation(vehicleCfg, trackCfg, upgrades, bestDistance);
     simRef.current = sim;
     gameOverFiredRef.current = false;
     botRef.current.reset();
@@ -161,6 +197,8 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
     let netTimer = 0;
     let lastSentGas = false;
     let lastSentBrake = false;
+    let lastSentNitro = false;
+    let lastSentAbility = false;
     let totalTime = 0;
     const fixedDt = 1 / 60;
 
@@ -185,6 +223,8 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
         dist: sim.maxDistance,
         crashed: sim.isGameOver,
         reason: sim.gameOverSummary?.reason,
+        nitroActive: sim.isNitroActive,
+        abilityActive: sim.isAbilityActive,
       });
     };
 
@@ -236,11 +276,19 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
             netTimer += dt;
             const curGas = inputRef.current.gas;
             const curBrake = inputRef.current.brake;
-            const inputChanged = curGas !== lastSentGas || curBrake !== lastSentBrake;
+            const curNitro = sim.isNitroActive;
+            const curAbility = sim.isAbilityActive;
+            const inputChanged =
+              curGas !== lastSentGas ||
+              curBrake !== lastSentBrake ||
+              curNitro !== lastSentNitro ||
+              curAbility !== lastSentAbility;
             if (inputChanged || netTimer >= 0.033) {
               netTimer = 0;
               lastSentGas = curGas;
               lastSentBrake = curBrake;
+              lastSentNitro = curNitro;
+              lastSentAbility = curAbility;
               emitSnapshotNow(sim, curGas, curBrake);
             }
           }

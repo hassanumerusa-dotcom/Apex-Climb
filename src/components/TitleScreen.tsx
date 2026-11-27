@@ -1,17 +1,16 @@
 import React from 'react';
 import {
-  Bluetooth,
   Bot,
   Car,
   Map,
   Play,
   Settings,
   UserRound,
+  Users,
   Volume2,
   VolumeX,
-  Wifi,
 } from 'lucide-react';
-import {TRACKS, VEHICLES} from '../game/data';
+import {DEFAULT_VEHICLE_ID, TRACKS, VEHICLES} from '../game/data';
 import {SaveData} from '../game/types';
 
 interface TitleScreenProps {
@@ -19,7 +18,6 @@ interface TitleScreenProps {
   customDriverPhoto: string | null;
   onStartRace: () => void;
   onOpenMultiplayer: () => void;
-  onOpenBluetooth: () => void;
   onOpenChangeDriver: () => void;
   onOpenStages: () => void;
   onOpenGarage: () => void;
@@ -33,7 +31,6 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
   customDriverPhoto,
   onStartRace,
   onOpenMultiplayer,
-  onOpenBluetooth,
   onOpenChangeDriver,
   onOpenStages,
   onOpenGarage,
@@ -41,8 +38,8 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
   onToggleMute,
   onToggleBotMode,
 }) => {
-  const vehicle = VEHICLES[save.selectedVehicle];
-  const track = TRACKS[save.selectedTrack];
+  const vehicle = VEHICLES[save.selectedVehicle] ?? VEHICLES[DEFAULT_VEHICLE_ID];
+  const track = TRACKS[save.selectedTrack] ?? TRACKS.countryside;
   const best = save.bestDistances[save.selectedTrack] ?? 0;
 
   return (
@@ -131,7 +128,8 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
           </svg>
 
           <p className="text-xs sm:text-sm font-semibold text-slate-200 mb-3.5">
-            {vehicle.name} · {track.stageTag ? `${track.stageTag} (${track.name})` : track.name}
+            {vehicle.name} · {vehicle.ability.name} ·{' '}
+            {track.stageTag ? `${track.stageTag} (${track.name})` : track.name}
           </p>
 
           {/* Main Menu Actions */}
@@ -148,19 +146,10 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
             <button
               type="button"
               onClick={onOpenMultiplayer}
-              className="inline-flex items-center gap-2 px-4 py-3 rounded-xl bg-gradient-to-b from-sky-400 to-sky-600 text-slate-950 font-black text-sm shadow-xl hover:brightness-105 active:scale-95 transition-transform whitespace-nowrap"
+              className="inline-flex items-center gap-2 px-5 py-3 rounded-xl bg-gradient-to-b from-sky-400 to-indigo-500 text-slate-950 font-black text-sm shadow-xl hover:brightness-105 active:scale-95 transition-transform whitespace-nowrap"
             >
-              <Wifi className="w-4 h-4" />
-              2P Wi-Fi Race
-            </button>
-
-            <button
-              type="button"
-              onClick={onOpenBluetooth}
-              className="inline-flex items-center gap-2 px-4 py-3 rounded-xl bg-gradient-to-b from-indigo-400 to-indigo-600 text-slate-950 font-black text-sm shadow-xl hover:brightness-105 active:scale-95 transition-transform whitespace-nowrap"
-            >
-              <Bluetooth className="w-4 h-4" />
-              2P Bluetooth
+              <Users className="w-4 h-4" />
+              Play Multiplayer
             </button>
 
             <button
@@ -178,7 +167,7 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
               className="inline-flex items-center gap-2 px-4 py-3 rounded-xl bg-slate-900/90 border border-white/20 text-white font-bold text-sm hover:bg-slate-800 active:scale-95 transition-transform whitespace-nowrap"
             >
               <Car className="w-4 h-4 text-amber-400" />
-              Garage / Vehicle Upgrades
+              Garage (37 Vehicles)
             </button>
 
             <button
@@ -228,7 +217,7 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
 
       {/* Single Flat Control-Hint Line */}
       <div className="text-xs sm:text-sm font-medium text-slate-300">
-        Gas: D / → or Right Pedal · Brake: A / ← or Left Pedal · Pause: Esc
+        Gas: D / → · Brake: A / ← · Nitro: N / Space · Ability: E · Pause: Esc
       </div>
     </div>
   );

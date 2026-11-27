@@ -10,15 +10,100 @@ export type GameScreen =
   | 'GAME_OVER';
 
 export type VehicleId =
+  | 'ridge_hatch'
   | 'jeep'
+  | 'baja_trophy'
   | 'bike'
+  | 'snow_cat'
   | 'monster'
+  | 'rally_group_b'
   | 'buggy'
+  | 'drift_silvia'
+  | 'muscle_v8'
+  | 'track_spyder'
   | 'gt_coupe'
+  | 'electric_gt'
+  | 'cyber_coupe'
+  | 'gt_wing_pro'
   | 'hyper_wedge'
-  | 'proto_lmp';
+  | 'hyper_falcon'
+  | 'proto_lmp'
+  | 'hyper_cobalt'
+  | 'hyper_zenith'
+  | 'hyper_aurora'
+  | 'hyper_valhalla'
+  | 'hyper_kronos'
+  | 'hyper_sovereign'
+  | 'monster_bison'
+  | 'monster_shark'
+  | 'monster_dozer'
+  | 'monster_dragon'
+  | 'monster_swamp'
+  | 'monster_omega'
+  | 'sky_glider'
+  | 'pogo_springer'
+  | 'hover_craft'
+  | 'steam_loco'
+  | 'lunar_rover'
+  | 'rocket_dragster'
+  | 'ufo_saucer';
 
-export type VehicleCategory = 'default' | 'premium' | 'sports';
+export type VehicleCategory =
+  | 'starter'
+  | 'offroad'
+  | 'monster'
+  | 'sports'
+  | 'supercar'
+  | 'unusual';
+
+export type SpecialAbilityType =
+  | 'POWER_JUMP'
+  | 'GLIDE_WINGS'
+  | 'THRUSTER_FLIGHT'
+  | 'STUNT_GYRO'
+  | 'OVERDRIVE_SURGE'
+  | 'MAG_GRIP'
+  | 'SHOCK_SLAM'
+  | 'COIN_MAGNET'
+  | 'HOVER_CUSHION'
+  | 'TIME_FLOAT';
+
+export type VehicleVisualStyle =
+  | 'hatch'
+  | 'suv'
+  | 'baja'
+  | 'moto'
+  | 'snowcat'
+  | 'monster'
+  | 'monster_6x6'
+  | 'monster_shark'
+  | 'monster_dozer'
+  | 'monster_dragon'
+  | 'buggy'
+  | 'drift'
+  | 'muscle'
+  | 'spyder'
+  | 'gt_coupe'
+  | 'cyber'
+  | 'hyper_wedge'
+  | 'proto_lmp'
+  | 'hyper_exotic'
+  | 'plane_car'
+  | 'pogo'
+  | 'hovercraft'
+  | 'train'
+  | 'rover'
+  | 'dragster'
+  | 'ufo';
+
+export interface VehicleAbilityConfig {
+  type: SpecialAbilityType;
+  name: string;
+  description: string;
+  cooldownSec: number;
+  durationSec: number;
+}
+
 export type TrackId = 'countryside' | 'desert' | 'arctic' | 'moon';
 export type UpgradeKey = 'engine' | 'suspension' | 'tires' | 'fuel';
 
@@ -39,6 +124,8 @@ export interface VehicleStatsPreview {
 export interface VehicleConfig {
   id: VehicleId;
   category: VehicleCategory;
+  visualStyle: VehicleVisualStyle;
+  wheelCount?: 2 | 3;
   name: string;
   tagline: string;
   unlockCost: number;
@@ -48,6 +135,7 @@ export interface VehicleConfig {
   rollCageColor: string;
   caliperColor: string;
   stats: VehicleStatsPreview;
+  ability: VehicleAbilityConfig;
   // Physics dimensions in meters
   chassisWidth: number;
   chassisHeight: number;
@@ -98,6 +186,7 @@ export interface TrackConfig {
 }
 
 export interface SaveData {
+  saveVersion?: number;
   coins: number;
   selectedVehicle: VehicleId;
   selectedTrack: TrackId;
@@ -124,6 +213,22 @@ export interface HudSnapshot {
   flipsInRun: number;
   lowFuel: boolean;
   difficultyLevel: number; // 1..10 smooth progression indicator
+  // Nitro Boost HUD state
+  nitroStock: number; // canisters ready in reserve (starts at 2, max collectible+used capped at 10)
+  nitroUsed: number; // 0..10 used in current run
+  nitroMaxPerGame: number; // 10
+  nitroCollectedTotal: number; // 0..10
+  nitroCost: number; // 150
+  nitroActiveRatio: number; // 0..1 remaining burst ratio
+  nitroRechargeRatio: number; // 0..1 (1 = ready, <1 = recharging)
+  nitroCanRecharge: boolean; // false when out of fuel, empty reserve, crashed, or cap reached
+  nitroBlockedReason: 'ready' | 'active' | 'recharging' | 'no_stock' | 'no_fuel' | 'max_used' | 'no_coins';
+  // Vehicle Special Ability HUD state
+  abilityName: string;
+  abilityType: SpecialAbilityType;
+  abilityActiveRatio: number; // 0..1
+  abilityCooldownRatio: number; // 0..1 (1 = ready)
+  abilityReady: boolean;
 }
 
 export interface GameOverSummary {
@@ -134,6 +239,7 @@ export interface GameOverSummary {
   runCoins: number;
   trickBonusCoins: number;
   flips: number;
+  nitroUsedCount?: number;
 }
 
 export interface InputState {
@@ -179,6 +285,8 @@ export interface MultiplayerStatePacket {
   dist: number;
   crashed: boolean;
   reason?: 'crash' | 'out_of_fuel';
+  nitroActive?: boolean;
+  abilityActive?: boolean;
 }
 
 export interface RemoteCarRenderState {
@@ -198,6 +306,8 @@ export interface RemoteCarRenderState {
   crashed: boolean;
   gas: boolean;
   brake: boolean;
+  nitroActive?: boolean;
+  abilityActive?: boolean;
 }
 
 export interface DiscoveredHost {
@@ -212,4 +322,3 @@ export interface DiscoveredHost {
   address?: string;
   lastSeen: number;
 }
-

@@ -179,6 +179,8 @@ export class RemoteCarTracker {
   private targetWheelOmega = 0;
   private gas = false;
   private brake = false;
+  private nitroActive = false;
+  private abilityActive = false;
 
   private curX = 2;
   private curY = 0.5;
@@ -212,6 +214,8 @@ export class RemoteCarTracker {
     this.targetWheelOmega = 0;
     this.gas = false;
     this.brake = false;
+    this.nitroActive = false;
+    this.abilityActive = false;
 
     this.curX = 2;
     this.curY = startY;
@@ -255,6 +259,8 @@ export class RemoteCarTracker {
     this.targetWheelOmega = pkt.wheelOmega;
     this.gas = pkt.gas;
     this.brake = pkt.brake;
+    this.nitroActive = Boolean(pkt.nitroActive);
+    this.abilityActive = Boolean(pkt.abilityActive);
     this.dist = Math.max(this.dist, pkt.dist);
     if (pkt.crashed) {
       this.crashed = true;
@@ -313,12 +319,14 @@ export class RemoteCarTracker {
       wheelAngle: this.curWheelAngle,
       headBobOffset: this.headBobOffset,
       headTiltOffset: this.headTiltOffset,
-      vehicleId: (this.profile.vehicleId || 'jeep') as VehicleId,
+      vehicleId: (this.profile.vehicleId || 'ridge_hatch') as VehicleId,
       name: this.profile.name || 'Player 2',
       dist: this.dist,
       crashed: this.crashed,
       gas: this.gas,
       brake: this.brake,
+      nitroActive: this.nitroActive,
+      abilityActive: this.abilityActive,
     };
   }
 }

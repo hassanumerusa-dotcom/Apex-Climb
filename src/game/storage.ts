@@ -1,7 +1,9 @@
+import {DEFAULT_VEHICLE_ID, TRACK_ORDER, VEHICLE_ORDER} from './data';
 import {SaveData, TrackId, UpgradeLevels, VehicleId} from './types';
 
 const STORAGE_KEY = 'apex_climb_save_v1';
 const DRIVER_STORAGE_KEY = 'apex_climb_driver_v1';
+const CURRENT_SAVE_VERSION = 2;
 
 const DEFAULT_UPGRADES: UpgradeLevels = {
   engine: 1,
@@ -10,22 +12,25 @@ const DEFAULT_UPGRADES: UpgradeLevels = {
   fuel: 1,
 };
 
+function createAllUpgrades(
+  existing?: Partial<Record<VehicleId, Partial<UpgradeLevels>>>
+): Record<VehicleId, UpgradeLevels> {
+  const result = {} as Record<VehicleId, UpgradeLevels>;
+  for (const id of VEHICLE_ORDER) {
+    result[id] = {...DEFAULT_UPGRADES, ...(existing?.[id] || {})};
+  }
+  return result;
+}
+
 export function createDefaultSave(): SaveData {
   return {
+    saveVersion: CURRENT_SAVE_VERSION,
     coins: 2000,
-    selectedVehicle: 'jeep',
+    selectedVehicle: DEFAULT_VEHICLE_ID,
     selectedTrack: 'countryside',
-    unlockedVehicles: ['jeep'],
+    unlockedVehicles: [DEFAULT_VEHICLE_ID],
     unlockedTracks: ['countryside', 'desert'],
-    upgrades: {
-      jeep: {...DEFAULT_UPGRADES},
-      bike: {...DEFAULT_UPGRADES},
-      monster: {...DEFAULT_UPGRADES},
-      buggy: {...DEFAULT_UPGRADES},
-      gt_coupe: {...DEFAULT_UPGRADES},
-      hyper_wedge: {...DEFAULT_UPGRADES},
-      proto_lmp: {...DEFAULT_UPGRADES},
-    },
+    upgrades: createAllUpgrades(),
     bestDistances: {
       countryside: 0,
       desert: 0,
@@ -47,11 +52,9 @@ export function loadSaveData(): SaveData {
     if (!raw) return fallback;
     const parsed = JSON.parse(raw) as Partial<SaveData>;
 
-    const validTrackIds: TrackId[] = ['countryside', 'desert', 'arctic', 'moon'];
+    const validTrackIds: TrackId[] = TRACK_ORDER;
     const rawUnlockedTracks = Array.isArray(parsed.unlockedTracks)
-      ? (parsed.unlockedTracks.filter((id): id is TrackId =>
-          validTrackIds.includes(id as TrackId)
-        ))
+      ? parsed.unlockedTracks.filter((id): id is TrackId => validTrackIds.includes(id as TrackId))
       : fallback.unlockedTracks;
     const unlockedTracks = Array.from(
       new Set<TrackId>(['countryside', 'desert', ...rawUnlockedTracks])
@@ -62,44 +65,36 @@ export function loadSaveData(): SaveData {
         ? (parsed.selectedTrack as TrackId)
         : fallback.selectedTrack;
 
-    const validVehicleIds: VehicleId[] = [
-      'jeep',
-      'bike',
-      'monster',
-      'buggy',
-      'gt_coupe',
-      'hyper_wedge',
-      'proto_lmp',
-    ];
-    const unlockedVehicles = Array.isArray(parsed.unlockedVehicles)
+    const validVehicleIds = new Set<VehicleId>(VEHICLE_ORDER);
+    const rawUnlockedVehicles = Array.isArray(parsed.unlockedVehicles)
       ? parsed.unlockedVehicles.filter((id): id is VehicleId =>
-          validVehicleIds.includes(id as VehicleId)
+          validVehicleIds.has(id as VehicleId)
         )
-      : fallback.unlockedVehicles;
-    if (!unlockedVehicles.includes('jeep')) {
-      unlockedVehicles.unshift('jeep');
+      : [...fallback.unlockedVehicles];
+
+    if (!rawUnlockedVehicles.includes(DEFAULT_VEHICLE_ID)) {
+      rawUnlockedVehicles.unshift(DEFAULT_VEHICLE_ID);
     }
 
-    const selectedVehicle =
-      parsed.selectedVehicle && validVehicleIds.includes(parsed.selectedVehicle as VehicleId)
+    const isLegacySave = !parsed.saveVersion || parsed.saveVersion < CURRENT_SAVE_VERSION;
+    let selectedVehicle: VehicleId =
+      parsed.selectedVehicle && validVehicleIds.has(parsed.selectedVehicle as VehicleId)
         ? (parsed.selectedVehicle as VehicleId)
-        : fallback.selectedVehicle;
+        : DEFAULT_VEHICLE_ID;
+
+    // Migrate pre-v2 saves from the old default 'jeep' onto the new starter 'ridge_hatch'
+    if (isLegacySave && selectedVehicle === 'jeep') {
+      selectedVehicle = DEFAULT_VEHICLE_ID;
+    }
 
     return {
+      saveVersion: CURRENT_SAVE_VERSION,
       coins: typeof parsed.coins === 'number' && parsed.coins >= 0 ? parsed.coins : fallback.coins,
       selectedVehicle,
       selectedTrack,
-      unlockedVehicles,
+      unlockedVehicles: Array.from(new Set<VehicleId>(rawUnlockedVehicles)),
       unlockedTracks,
-      upgrades: {
-        jeep: {...DEFAULT_UPGRADES, ...(parsed.upgrades?.jeep || {})},
-        bike: {...DEFAULT_UPGRADES, ...(parsed.upgrades?.bike || {})},
-        monster: {...DEFAULT_UPGRADES, ...(parsed.upgrades?.monster || {})},
-        buggy: {...DEFAULT_UPGRADES, ...(parsed.upgrades?.buggy || {})},
-        gt_coupe: {...DEFAULT_UPGRADES, ...(parsed.upgrades?.gt_coupe || {})},
-        hyper_wedge: {...DEFAULT_UPGRADES, ...(parsed.upgrades?.hyper_wedge || {})},
-        proto_lmp: {...DEFAULT_UPGRADES, ...(parsed.upgrades?.proto_lmp || {})},
-      },
+      upgrades: createAllUpgrades(parsed.upgrades),
       bestDistances: {
         countryside: parsed.bestDistances?.countryside ?? 0,
         desert: parsed.bestDistances?.desert ?? 0,

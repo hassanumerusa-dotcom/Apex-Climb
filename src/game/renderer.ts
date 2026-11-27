@@ -172,12 +172,18 @@ export class GameRenderer {
         sim.maxDistance,
         worldToScreenX,
         worldToScreenY,
-        zoom
+        zoom,
+        timeSec
       );
     }
 
     // 7B. Local Vehicle + Suspension + Clean Oval Driver Face (full 1.0 opacity)
-    this.drawVehicle(ctx, sim, worldToScreenX, worldToScreenY, zoom);
+    this.drawVehicle(ctx, sim, worldToScreenX, worldToScreenY, zoom, timeSec);
+
+    // 7C. Screen-space speed streaks during Nitro Boost
+    if (sim.isNitroActive) {
+      this.drawNitroSpeedStreaks(ctx, width, height, timeSec, sim.nitroActiveTimer);
+    }
 
     // 8. Pooled Particles
     for (let i = 0; i < sim.particles.length; i++) {
@@ -478,6 +484,37 @@ export class GameRenderer {
       ctx.textBaseline = 'middle';
       ctx.fillText(String(item.value), 0, 1);
       ctx.restore();
+    } else if (item.kind === 'nitro') {
+      const w = zoom * 0.68;
+      const h = zoom * 0.92;
+      const pulse = 1 + Math.sin(timeSec * 6.5 + item.id) * 0.1;
+      ctx.save();
+      ctx.translate(sx, sy);
+
+      ctx.fillStyle = 'rgba(56, 189, 248, 0.28)';
+      ctx.beginPath();
+      ctx.arc(0, 0, w * 0.95 * pulse, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.fillStyle = '#0284C7';
+      ctx.strokeStyle = '#E0F2FE';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.roundRect(-w / 2, -h / 2, w, h, zoom * 0.18);
+      ctx.fill();
+      ctx.stroke();
+
+      ctx.fillStyle = '#38BDF8';
+      ctx.fillRect(-w * 0.34, -h * 0.25, w * 0.68, h * 0.22);
+      ctx.fillStyle = '#FACC15';
+      ctx.fillRect(-w * 0.18, -h * 0.6, w * 0.36, h * 0.14);
+
+      ctx.fillStyle = '#FFFFFF';
+      ctx.font = `900 ${Math.round(Math.max(8, zoom * 0.22))}px Outfit, sans-serif`;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText('NOS', 0, h * 0.16);
+      ctx.restore();
     } else {
       const w = zoom * 0.72;
       const h = zoom * 0.86;
@@ -519,9 +556,10 @@ export class GameRenderer {
     localDist: number,
     worldToScreenX: (x: number) => number,
     worldToScreenY: (y: number) => number,
-    zoom: number
+    zoom: number,
+    timeSec: number
   ): void {
-    const cfg = VEHICLES[remote.vehicleId] || VEHICLES.jeep;
+    const cfg = VEHICLES[remote.vehicleId] || VEHICLES.ridge_hatch;
     const sx = worldToScreenX(remote.x);
     const sy = worldToScreenY(remote.y);
 
@@ -560,8 +598,8 @@ export class GameRenderer {
 
     // Render opponent car into an offscreen buffer at full alpha, then composite at 0.54 opacity
     // so overlapping vehicle parts never double-blend or look patchy.
-    const boxW = Math.max(180, Math.ceil(zoom * 6.4));
-    const boxH = Math.max(160, Math.ceil(zoom * 5.2));
+    const boxW = Math.max(180, Math.ceil(zoom * 6.8));
+    const boxH = Math.max(160, Math.ceil(zoom * 5.4));
     if (!this.remoteOffscreen) {
       this.remoteOffscreen = document.createElement('canvas');
     }
@@ -591,7 +629,10 @@ export class GameRenderer {
         offWorldToScreenX,
         offWorldToScreenY,
         zoom,
-        true
+        true,
+        timeSec,
+        Boolean(remote.nitroActive),
+        Boolean(remote.abilityActive)
       );
 
       ctx.save();
@@ -626,7 +667,8 @@ export class GameRenderer {
     sim: GameSimulation,
     worldToScreenX: (x: number) => number,
     worldToScreenY: (y: number) => number,
-    zoom: number
+    zoom: number,
+    timeSec: number
   ): void {
     const v = sim.v;
     this.drawVehicleEntity(
@@ -643,8 +685,103 @@ export class GameRenderer {
       worldToScreenX,
       worldToScreenY,
       zoom,
-      false
+      false,
+      timeSec,
+      sim.isNitroActive,
+      sim.isAbilityActive
     );
+  }
+
+  public renderVehicleShowcase(
+    ctx: CanvasRenderingContext2D,
+    width: number,
+    height: number,
+    cfg: VehicleConfig,
+    timeSec: number,
+    showAbilityFx = false
+  ): void {
+    ctx.clearRect(0, 0, width, height);
+
+    const bg = ctx.createRadialGradient(
+      width * 0.5,
+      height * 0.48,
+      20,
+      width * 0.5,
+      height * 0.55,
+      Math.max(width, height) * 0.7
+    );
+    bg.addColorStop(0, 'rgba(30, 41, 59, 0.92)');
+    bg.addColorStop(1, 'rgba(2, 6, 23, 0.98)');
+    ctx.fillStyle = bg;
+    ctx.fillRect(0, 0, width, height);
+
+    // Subtle showroom floor pedestal & reflection
+    const floorY = height * 0.78;
+    const floorGrad = ctx.createLinearGradient(0, floorY - 8, 0, height);
+    floorGrad.addColorStop(0, 'rgba(56, 189, 248, 0.14)');
+    floorGrad.addColorStop(1, 'rgba(15, 23, 42, 0.95)');
+    ctx.fillStyle = floorGrad;
+    ctx.fillRect(0, floorY, width, height - floorY);
+
+    ctx.strokeStyle = 'rgba(148, 163, 184, 0.25)';
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.moveTo(width * 0.1, floorY);
+    ctx.lineTo(width * 0.9, floorY);
+    ctx.stroke();
+
+    const zoom = Math.min(width / 4.4, height / 2.75);
+    const targetGroundWorldY = 0;
+    const vehicleCenterY = cfg.wheelRestY + cfg.wheelRadius - 0.08;
+    const screenOriginX = width * 0.5;
+    const screenOriginY = floorY - vehicleCenterY * zoom;
+
+    const toScreenX = (wx: number) => screenOriginX + wx * zoom;
+    const toScreenY = (wy: number) => screenOriginY - (wy - vehicleCenterY) * zoom;
+    void targetGroundWorldY;
+
+    this.drawVehicleEntity(
+      ctx,
+      cfg,
+      0,
+      vehicleCenterY,
+      0.02 * Math.sin(timeSec * 2.1),
+      0.06,
+      0.06,
+      timeSec * 2.2,
+      Math.sin(timeSec * 3) * 0.015,
+      0,
+      toScreenX,
+      toScreenY,
+      zoom,
+      false,
+      timeSec,
+      false,
+      showAbilityFx
+    );
+  }
+
+  private drawNitroSpeedStreaks(
+    ctx: CanvasRenderingContext2D,
+    width: number,
+    height: number,
+    timeSec: number,
+    activeTimer: number
+  ): void {
+    const intensity = Math.min(1, activeTimer * 1.4);
+    ctx.save();
+    ctx.strokeStyle = `rgba(56, 189, 248, ${0.28 * intensity})`;
+    ctx.lineWidth = 2.2;
+    for (let i = 0; i < 16; i++) {
+      const y = ((i * 97 + timeSec * 140) % height);
+      const len = 70 + (i % 5) * 45;
+      const x = width - (((timeSec * 1650 + i * 211) % (width + 260)) - 60);
+      ctx.beginPath();
+      ctx.moveTo(x, y);
+      ctx.lineTo(x + len, y);
+      ctx.stroke();
+    }
+    ctx.restore();
   }
 
   private drawVehicleEntity(
@@ -661,7 +798,10 @@ export class GameRenderer {
     worldToScreenX: (x: number) => number,
     worldToScreenY: (y: number) => number,
     zoom: number,
-    isRemote: boolean
+    isRemote: boolean,
+    timeSec: number,
+    nitroActive = false,
+    abilityActive = false
   ): void {
     const cosT = Math.cos(theta);
     const sinT = Math.sin(theta);
@@ -676,17 +816,32 @@ export class GameRenderer {
     };
 
     // Suspension struts & wheels
+    const hasMidAxle = cfg.wheelCount === 3;
     const rearMount = toScreen(cfg.rearWheelX, -0.04);
     const frontMount = toScreen(cfg.frontWheelX, -0.04);
     const rearWheelPos = toScreen(cfg.rearWheelX, -cfg.wheelRestY + rearComp);
     const frontWheelPos = toScreen(cfg.frontWheelX, -cfg.wheelRestY + frontComp);
+    const midComp = (rearComp + frontComp) * 0.5;
+    const midMount = toScreen(0, -0.04);
+    const midWheelPos = toScreen(0, -cfg.wheelRestY + midComp);
 
     this.drawStrut(ctx, rearMount, rearWheelPos, zoom, cfg);
+    if (hasMidAxle) {
+      this.drawStrut(ctx, midMount, midWheelPos, zoom, cfg);
+    }
     this.drawStrut(ctx, frontMount, frontWheelPos, zoom, cfg);
 
     ctx.save();
     ctx.translate(cx, cy);
     ctx.rotate(-theta);
+
+    // 0. Back-layer Nitro & Ability Visual Effects
+    if (abilityActive) {
+      this.drawAbilityEffects(ctx, cfg, zoom, timeSec);
+    }
+    if (nitroActive) {
+      this.drawNitroFlameCone(ctx, cfg, zoom, timeSec);
+    }
 
     // 1. Driver torso, neck, arms & clean oval face
     const drvX = cfg.driverOffsetX * zoom;
@@ -703,13 +858,156 @@ export class GameRenderer {
     );
 
     // 2. Detailed Vehicle Chassis Body
-    this.drawVehicleChassis(ctx, cfg, zoom);
+    this.drawVehicleChassis(ctx, cfg, zoom, timeSec);
 
     ctx.restore();
 
-    // 3. Premium Wheels
+    // 3. Premium Wheels (including 6x6 middle axle when configured)
     this.drawWheel(ctx, rearWheelPos.x, rearWheelPos.y, cfg.wheelRadius * zoom, wheelAngle, cfg);
+    if (hasMidAxle) {
+      this.drawWheel(ctx, midWheelPos.x, midWheelPos.y, cfg.wheelRadius * zoom, wheelAngle, cfg);
+    }
     this.drawWheel(ctx, frontWheelPos.x, frontWheelPos.y, cfg.wheelRadius * zoom, wheelAngle, cfg);
+  }
+
+  private drawNitroFlameCone(
+    ctx: CanvasRenderingContext2D,
+    cfg: VehicleConfig,
+    zoom: number,
+    timeSec: number
+  ): void {
+    const w = cfg.chassisWidth * zoom;
+    const flicker = 0.85 + 0.3 * Math.sin(timeSec * 45);
+    const flameLen = zoom * 1.45 * flicker;
+    const ex = -w * 0.49;
+    const ey = zoom * 0.04;
+
+    ctx.save();
+    const grad = ctx.createLinearGradient(ex, ey, ex - flameLen, ey);
+    grad.addColorStop(0, '#FFFFFF');
+    grad.addColorStop(0.28, '#38BDF8');
+    grad.addColorStop(0.7, '#F97316');
+    grad.addColorStop(1, 'rgba(249, 115, 22, 0)');
+    ctx.fillStyle = grad;
+    ctx.beginPath();
+    ctx.moveTo(ex, ey - zoom * 0.22);
+    ctx.lineTo(ex - flameLen, ey);
+    ctx.lineTo(ex, ey + zoom * 0.22);
+    ctx.closePath();
+    ctx.fill();
+    ctx.restore();
+  }
+
+  private drawAbilityEffects(
+    ctx: CanvasRenderingContext2D,
+    cfg: VehicleConfig,
+    zoom: number,
+    timeSec: number
+  ): void {
+    const w = cfg.chassisWidth * zoom;
+    const pulse = 0.8 + 0.2 * Math.sin(timeSec * 12);
+    ctx.save();
+    switch (cfg.ability.type) {
+      case 'GLIDE_WINGS': {
+        ctx.fillStyle = 'rgba(56, 189, 248, 0.35)';
+        ctx.strokeStyle = '#38BDF8';
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.moveTo(-w * 0.25, -zoom * 0.22);
+        ctx.lineTo(-w * 0.56, -zoom * 0.92);
+        ctx.lineTo(w * 0.16, -zoom * 0.36);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+        break;
+      }
+      case 'THRUSTER_FLIGHT': {
+        const jetLen = zoom * (1.1 + 0.25 * Math.sin(timeSec * 40));
+        ctx.fillStyle = 'rgba(56, 189, 248, 0.85)';
+        [-w * 0.28, w * 0.22].forEach((jx) => {
+          ctx.beginPath();
+          ctx.moveTo(jx - zoom * 0.16, zoom * 0.28);
+          ctx.lineTo(jx, zoom * 0.28 + jetLen);
+          ctx.lineTo(jx + zoom * 0.16, zoom * 0.28);
+          ctx.closePath();
+          ctx.fill();
+        });
+        break;
+      }
+      case 'POWER_JUMP': {
+        ctx.strokeStyle = 'rgba(250, 204, 21, 0.85)';
+        ctx.lineWidth = 3;
+        ctx.beginPath();
+        ctx.ellipse(0, zoom * 0.55, w * 0.48 * pulse, zoom * 0.22, 0, 0, Math.PI * 2);
+        ctx.stroke();
+        break;
+      }
+      case 'STUNT_GYRO': {
+        ctx.strokeStyle = '#22D3EE';
+        ctx.lineWidth = 2.5;
+        ctx.setLineDash([8, 6]);
+        ctx.beginPath();
+        ctx.ellipse(0, -zoom * 0.2, w * 0.54, zoom * 1.08, timeSec * 4, 0, Math.PI * 2);
+        ctx.stroke();
+        break;
+      }
+      case 'MAG_GRIP': {
+        ctx.strokeStyle = 'rgba(34, 211, 238, 0.78)';
+        ctx.lineWidth = 3;
+        [cfg.rearWheelX * zoom, cfg.frontWheelX * zoom].forEach((wx) => {
+          ctx.beginPath();
+          ctx.moveTo(wx, zoom * 0.45);
+          ctx.lineTo(wx, zoom * 1.15);
+          ctx.stroke();
+        });
+        break;
+      }
+      case 'COIN_MAGNET': {
+        ctx.strokeStyle = `rgba(250, 204, 21, ${0.55 * pulse})`;
+        ctx.lineWidth = 2.5;
+        ctx.beginPath();
+        ctx.arc(0, -zoom * 0.15, w * 0.62 * pulse, 0, Math.PI * 2);
+        ctx.stroke();
+        break;
+      }
+      case 'HOVER_CUSHION': {
+        const hoverGrad = ctx.createLinearGradient(0, zoom * 0.2, 0, zoom * 0.95);
+        hoverGrad.addColorStop(0, 'rgba(34, 211, 238, 0.6)');
+        hoverGrad.addColorStop(1, 'rgba(16, 185, 129, 0)');
+        ctx.fillStyle = hoverGrad;
+        ctx.beginPath();
+        ctx.ellipse(0, zoom * 0.55, w * 0.52, zoom * 0.35, 0, 0, Math.PI * 2);
+        ctx.fill();
+        break;
+      }
+      case 'TIME_FLOAT': {
+        ctx.fillStyle = 'rgba(167, 139, 250, 0.16)';
+        ctx.strokeStyle = 'rgba(192, 132, 252, 0.75)';
+        ctx.lineWidth = 2.2;
+        ctx.beginPath();
+        ctx.ellipse(0, -zoom * 0.18, w * 0.58 * pulse, zoom * 1.12 * pulse, 0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+        break;
+      }
+      case 'SHOCK_SLAM': {
+        ctx.strokeStyle = 'rgba(251, 146, 60, 0.85)';
+        ctx.lineWidth = 3;
+        ctx.beginPath();
+        ctx.arc(0, zoom * 0.15, w * 0.52 * pulse, 0, Math.PI);
+        ctx.stroke();
+        break;
+      }
+      case 'OVERDRIVE_SURGE': {
+        ctx.strokeStyle = 'rgba(251, 191, 36, 0.8)';
+        ctx.lineWidth = 2.5;
+        ctx.beginPath();
+        ctx.roundRect(-w * 0.52, -zoom * 0.78, w * 1.04, zoom * 1.1, zoom * 0.25);
+        ctx.stroke();
+        break;
+      }
+    }
+    ctx.restore();
   }
 
   private drawStrut(
@@ -754,8 +1052,8 @@ export class GameRenderer {
     ctx.translate(sx, sy);
 
     // Non-rotating brake caliper detail inside sports/default wheels
-    const isSports = cfg.category === 'sports';
-    const isMonster = cfg.id === 'monster';
+    const isSports = cfg.category === 'sports' || cfg.category === 'supercar';
+    const isMonster = cfg.category === 'monster';
 
     ctx.rotate(angle);
 
@@ -1006,34 +1304,91 @@ export class GameRenderer {
   private drawVehicleChassis(
     ctx: CanvasRenderingContext2D,
     cfg: VehicleConfig,
-    zoom: number
+    zoom: number,
+    timeSec = 0
   ): void {
     const w = cfg.chassisWidth * zoom;
     const h = cfg.chassisHeight * zoom;
 
-    if (cfg.id === 'bike') {
-      this.drawMotoChassis(ctx, cfg, zoom);
-      return;
-    }
-    if (cfg.id === 'gt_coupe') {
-      this.drawGtCoupeChassis(ctx, cfg, w, h, zoom);
-      return;
-    }
-    if (cfg.id === 'hyper_wedge') {
-      this.drawHyperWedgeChassis(ctx, cfg, w, h, zoom);
-      return;
-    }
-    if (cfg.id === 'proto_lmp') {
-      this.drawProtoLmpChassis(ctx, cfg, w, h, zoom);
-      return;
-    }
-    if (cfg.id === 'buggy') {
-      this.drawBuggyChassis(ctx, cfg, w, h, zoom);
-      return;
-    }
-    if (cfg.id === 'monster') {
-      this.drawMonsterChassis(ctx, cfg, w, h, zoom);
-      return;
+    switch (cfg.visualStyle) {
+      case 'moto':
+        this.drawMotoChassis(ctx, cfg, zoom);
+        return;
+      case 'gt_coupe':
+        this.drawGtCoupeChassis(ctx, cfg, w, h, zoom);
+        return;
+      case 'hyper_wedge':
+        this.drawHyperWedgeChassis(ctx, cfg, w, h, zoom);
+        return;
+      case 'proto_lmp':
+        this.drawProtoLmpChassis(ctx, cfg, w, h, zoom);
+        return;
+      case 'buggy':
+        this.drawBuggyChassis(ctx, cfg, w, h, zoom);
+        return;
+      case 'monster':
+        this.drawMonsterChassis(ctx, cfg, w, h, zoom);
+        return;
+      case 'monster_6x6':
+        this.drawMonsterChassis(ctx, cfg, w, h, zoom);
+        // Roof roll-bar beacon
+        ctx.fillStyle = cfg.accentColor;
+        ctx.fillRect(-w * 0.1, -h * 0.72, zoom * 0.28, zoom * 0.14);
+        return;
+      case 'monster_shark':
+        this.drawMonsterSharkChassis(ctx, cfg, w, h, zoom);
+        return;
+      case 'monster_dozer':
+        this.drawMonsterDozerChassis(ctx, cfg, w, h, zoom);
+        return;
+      case 'monster_dragon':
+        this.drawMonsterDragonChassis(ctx, cfg, w, h, zoom);
+        return;
+      case 'hatch':
+        this.drawHatchChassis(ctx, cfg, w, h, zoom);
+        return;
+      case 'baja':
+        this.drawBajaChassis(ctx, cfg, w, h, zoom);
+        return;
+      case 'snowcat':
+        this.drawSnowcatChassis(ctx, cfg, w, h, zoom);
+        return;
+      case 'drift':
+        this.drawDriftChassis(ctx, cfg, w, h, zoom);
+        return;
+      case 'muscle':
+        this.drawMuscleChassis(ctx, cfg, w, h, zoom);
+        return;
+      case 'spyder':
+        this.drawSpyderChassis(ctx, cfg, w, h, zoom);
+        return;
+      case 'cyber':
+        this.drawCyberChassis(ctx, cfg, w, h, zoom);
+        return;
+      case 'hyper_exotic':
+        this.drawHyperExoticChassis(ctx, cfg, w, h, zoom);
+        return;
+      case 'plane_car':
+        this.drawPlaneCarChassis(ctx, cfg, w, h, zoom, timeSec);
+        return;
+      case 'pogo':
+        this.drawPogoChassis(ctx, cfg, w, h, zoom);
+        return;
+      case 'hovercraft':
+        this.drawHovercraftChassis(ctx, cfg, w, h, zoom, timeSec);
+        return;
+      case 'train':
+        this.drawTrainChassis(ctx, cfg, w, h, zoom);
+        return;
+      case 'rover':
+        this.drawRoverChassis(ctx, cfg, w, h, zoom);
+        return;
+      case 'dragster':
+        this.drawDragsterChassis(ctx, cfg, w, h, zoom);
+        return;
+      case 'ufo':
+        this.drawUfoChassis(ctx, cfg, w, h, zoom, timeSec);
+        return;
     }
 
     // DEFAULT VEHICLE: Apex Trailblazer (Modern Twin-Turbo Rally SUV)
@@ -1447,5 +1802,530 @@ export class GameRenderer {
     ctx.fillRect(w * 0.43, -h * 0.15, zoom * 0.18, zoom * 0.05);
     ctx.fillStyle = '#EF4444';
     ctx.fillRect(-w * 0.52, -h * 0.24, zoom * 0.1, zoom * 0.18);
+  }
+
+  private drawHatchChassis(
+    ctx: CanvasRenderingContext2D,
+    cfg: VehicleConfig,
+    w: number,
+    h: number,
+    zoom: number
+  ): void {
+    ctx.fillStyle = cfg.secondaryColor;
+    ctx.fillRect(-w * 0.47, h * 0.1, w * 0.96, h * 0.2);
+
+    ctx.fillStyle = cfg.bodyColor;
+    ctx.strokeStyle = '#0F172A';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(-w * 0.48, h * 0.14);
+    ctx.lineTo(-w * 0.44, -h * 0.42);
+    ctx.lineTo(-w * 0.24, -h * 0.58);
+    ctx.lineTo(w * 0.06, -h * 0.52);
+    ctx.lineTo(w * 0.22, -h * 0.28);
+    ctx.lineTo(w * 0.49, -h * 0.16);
+    ctx.lineTo(w * 0.5, h * 0.12);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+
+    // Rally hatch roof spoiler & livery accent
+    ctx.fillStyle = cfg.accentColor;
+    ctx.fillRect(-w * 0.52, -h * 0.52, zoom * 0.34, zoom * 0.1);
+    ctx.fillRect(-w * 0.42, -h * 0.06, w * 0.86, zoom * 0.09);
+
+    ctx.fillStyle = '#FEF08A';
+    ctx.fillRect(w * 0.42, -h * 0.14, zoom * 0.18, zoom * 0.1);
+  }
+
+  private drawBajaChassis(
+    ctx: CanvasRenderingContext2D,
+    cfg: VehicleConfig,
+    w: number,
+    h: number,
+    zoom: number
+  ): void {
+    ctx.fillStyle = cfg.secondaryColor;
+    ctx.fillRect(-w * 0.45, h * 0.08, w * 0.9, h * 0.2);
+
+    // Tilted desert spare tire on rear bed
+    ctx.fillStyle = '#09090B';
+    ctx.save();
+    ctx.translate(-w * 0.36, -h * 0.28);
+    ctx.rotate(-0.45);
+    ctx.fillRect(-zoom * 0.32, -zoom * 0.12, zoom * 0.64, zoom * 0.24);
+    ctx.restore();
+
+    ctx.fillStyle = cfg.bodyColor;
+    ctx.strokeStyle = '#0F172A';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(-w * 0.46, h * 0.12);
+    ctx.lineTo(-w * 0.28, -h * 0.36);
+    ctx.lineTo(w * 0.06, -h * 0.48);
+    ctx.lineTo(w * 0.48, -h * 0.28);
+    ctx.lineTo(w * 0.5, h * 0.12);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.fillStyle = cfg.accentColor;
+    ctx.fillRect(-w * 0.34, -h * 0.1, w * 0.78, zoom * 0.09);
+  }
+
+  private drawSnowcatChassis(
+    ctx: CanvasRenderingContext2D,
+    cfg: VehicleConfig,
+    w: number,
+    h: number,
+    zoom: number
+  ): void {
+    ctx.fillStyle = cfg.secondaryColor;
+    ctx.fillRect(-w * 0.46, h * 0.05, w * 0.92, h * 0.22);
+
+    ctx.fillStyle = cfg.bodyColor;
+    ctx.strokeStyle = '#0F172A';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(-w * 0.46, h * 0.1);
+    ctx.lineTo(-w * 0.44, -h * 0.5);
+    ctx.lineTo(w * 0.12, -h * 0.5);
+    ctx.lineTo(w * 0.38, -h * 0.25);
+    ctx.lineTo(w * 0.48, h * 0.1);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+
+    // Front snow plow blade
+    ctx.fillStyle = cfg.accentColor;
+    ctx.beginPath();
+    ctx.moveTo(w * 0.48, -h * 0.1);
+    ctx.lineTo(w * 0.58, h * 0.24);
+    ctx.lineTo(w * 0.45, h * 0.24);
+    ctx.closePath();
+    ctx.fill();
+  }
+
+  private drawMonsterSharkChassis(
+    ctx: CanvasRenderingContext2D,
+    cfg: VehicleConfig,
+    w: number,
+    h: number,
+    zoom: number
+  ): void {
+    this.drawMonsterChassis(ctx, cfg, w, h, zoom);
+    // Dorsal shark fin on roof
+    ctx.fillStyle = cfg.bodyColor;
+    ctx.beginPath();
+    ctx.moveTo(-w * 0.16, -h * 0.42);
+    ctx.lineTo(-w * 0.28, -h * 0.95);
+    ctx.lineTo(w * 0.02, -h * 0.48);
+    ctx.closePath();
+    ctx.fill();
+    // White shark teeth grille
+    ctx.fillStyle = '#FFFFFF';
+    for (let i = 0; i < 4; i++) {
+      const tx = w * 0.32 + i * zoom * 0.12;
+      ctx.beginPath();
+      ctx.moveTo(tx, -h * 0.08);
+      ctx.lineTo(tx + zoom * 0.05, h * 0.04);
+      ctx.lineTo(tx + zoom * 0.1, -h * 0.08);
+      ctx.closePath();
+      ctx.fill();
+    }
+  }
+
+  private drawMonsterDozerChassis(
+    ctx: CanvasRenderingContext2D,
+    cfg: VehicleConfig,
+    w: number,
+    h: number,
+    zoom: number
+  ): void {
+    this.drawMonsterChassis(ctx, cfg, w, h, zoom);
+    // Heavy yellow dozer scoop blade up front
+    ctx.fillStyle = cfg.accentColor;
+    ctx.strokeStyle = '#09090B';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(w * 0.48, -h * 0.24);
+    ctx.lineTo(w * 0.62, h * 0.18);
+    ctx.lineTo(w * 0.46, h * 0.25);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+  }
+
+  private drawMonsterDragonChassis(
+    ctx: CanvasRenderingContext2D,
+    cfg: VehicleConfig,
+    w: number,
+    h: number,
+    zoom: number
+  ): void {
+    this.drawMonsterChassis(ctx, cfg, w, h, zoom);
+    // Flame wing dorsal horns
+    ctx.fillStyle = cfg.accentColor;
+    ctx.beginPath();
+    ctx.moveTo(-w * 0.34, -h * 0.4);
+    ctx.lineTo(-w * 0.52, -h * 0.85);
+    ctx.lineTo(-w * 0.16, -h * 0.44);
+    ctx.closePath();
+    ctx.fill();
+  }
+
+  private drawDriftChassis(
+    ctx: CanvasRenderingContext2D,
+    cfg: VehicleConfig,
+    w: number,
+    h: number,
+    zoom: number
+  ): void {
+    this.drawGtCoupeChassis(ctx, cfg, w, h, zoom);
+    // Neon underglow bar
+    ctx.fillStyle = cfg.accentColor;
+    ctx.fillRect(-w * 0.42, h * 0.22, w * 0.84, zoom * 0.06);
+  }
+
+  private drawMuscleChassis(
+    ctx: CanvasRenderingContext2D,
+    cfg: VehicleConfig,
+    w: number,
+    h: number,
+    zoom: number
+  ): void {
+    ctx.fillStyle = '#09090B';
+    ctx.fillRect(-w * 0.5, h * 0.08, w, h * 0.18);
+
+    ctx.fillStyle = cfg.bodyColor;
+    ctx.strokeStyle = '#09090B';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(-w * 0.48, h * 0.12);
+    ctx.lineTo(-w * 0.47, -h * 0.34);
+    ctx.lineTo(-w * 0.14, -h * 0.48);
+    ctx.lineTo(w * 0.12, -h * 0.34);
+    ctx.lineTo(w * 0.49, -h * 0.26);
+    ctx.lineTo(w * 0.5, h * 0.12);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+
+    // Supercharger chrome blower rising out of hood
+    ctx.fillStyle = '#CBD5E1';
+    ctx.fillRect(w * 0.18, -h * 0.55, zoom * 0.34, h * 0.24);
+    ctx.fillStyle = '#F43F5E';
+    ctx.fillRect(w * 0.24, -h * 0.52, zoom * 0.12, zoom * 0.09);
+
+    ctx.fillStyle = cfg.accentColor;
+    ctx.fillRect(-w * 0.46, -h * 0.1, w * 0.92, zoom * 0.07);
+  }
+
+  private drawSpyderChassis(
+    ctx: CanvasRenderingContext2D,
+    cfg: VehicleConfig,
+    w: number,
+    h: number,
+    zoom: number
+  ): void {
+    ctx.fillStyle = '#0F172A';
+    ctx.fillRect(-w * 0.5, h * 0.08, w, h * 0.18);
+
+    ctx.fillStyle = cfg.bodyColor;
+    ctx.strokeStyle = '#0F172A';
+    ctx.lineWidth = 1.8;
+    ctx.beginPath();
+    ctx.moveTo(-w * 0.48, h * 0.1);
+    ctx.lineTo(-w * 0.46, -h * 0.32);
+    ctx.lineTo(-w * 0.18, -h * 0.38);
+    ctx.lineTo(w * 0.12, -h * 0.26);
+    ctx.lineTo(w * 0.5, -h * 0.12);
+    ctx.lineTo(w * 0.52, h * 0.1);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.fillStyle = cfg.accentColor;
+    ctx.fillRect(-w * 0.44, -h * 0.16, w * 0.9, zoom * 0.055);
+  }
+
+  private drawCyberChassis(
+    ctx: CanvasRenderingContext2D,
+    cfg: VehicleConfig,
+    w: number,
+    h: number,
+    zoom: number
+  ): void {
+    ctx.fillStyle = cfg.secondaryColor;
+    ctx.fillRect(-w * 0.51, h * 0.08, w * 1.04, h * 0.18);
+
+    ctx.fillStyle = cfg.bodyColor;
+    ctx.strokeStyle = cfg.accentColor;
+    ctx.lineWidth = 1.8;
+    ctx.beginPath();
+    ctx.moveTo(-w * 0.49, h * 0.08);
+    ctx.lineTo(-w * 0.46, -h * 0.38);
+    ctx.lineTo(w * 0.02, -h * 0.54);
+    ctx.lineTo(w * 0.52, -h * 0.1);
+    ctx.lineTo(w * 0.5, h * 0.1);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+
+    // Glowing LED front-to-back visor line
+    ctx.fillStyle = cfg.accentColor;
+    ctx.fillRect(-w * 0.48, -h * 0.24, w * 0.94, zoom * 0.06);
+  }
+
+  private drawHyperExoticChassis(
+    ctx: CanvasRenderingContext2D,
+    cfg: VehicleConfig,
+    w: number,
+    h: number,
+    zoom: number
+  ): void {
+    this.drawHyperWedgeChassis(ctx, cfg, w, h, zoom);
+    ctx.fillStyle = cfg.accentColor;
+    ctx.beginPath();
+    ctx.arc(0, -h * 0.46, zoom * 0.14, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  private drawPlaneCarChassis(
+    ctx: CanvasRenderingContext2D,
+    cfg: VehicleConfig,
+    w: number,
+    h: number,
+    zoom: number,
+    timeSec: number
+  ): void {
+    // Fuselage body
+    ctx.fillStyle = cfg.bodyColor;
+    ctx.strokeStyle = '#0F172A';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.ellipse(0, -h * 0.08, w * 0.5, h * 0.32, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+
+    // Biplane wing struts + top wing
+    ctx.fillStyle = cfg.accentColor;
+    ctx.fillRect(-w * 0.14, -h * 0.92, w * 0.34, zoom * 0.14);
+    ctx.fillStyle = cfg.secondaryColor;
+    ctx.fillRect(-w * 0.04, -h * 0.9, zoom * 0.08, h * 0.6);
+
+    // Tall airplane tail rudder
+    ctx.fillStyle = cfg.bodyColor;
+    ctx.beginPath();
+    ctx.moveTo(-w * 0.46, -h * 0.14);
+    ctx.lineTo(-w * 0.56, -h * 0.84);
+    ctx.lineTo(-w * 0.32, -h * 0.24);
+    ctx.closePath();
+    ctx.fill();
+
+    // Spinning nose propeller
+    const propSpin = Math.sin(timeSec * 36) * zoom * 0.48;
+    ctx.strokeStyle = '#E2E8F0';
+    ctx.lineWidth = Math.max(2.5, zoom * 0.08);
+    ctx.beginPath();
+    ctx.moveTo(w * 0.53, -h * 0.08 - propSpin);
+    ctx.lineTo(w * 0.53, -h * 0.08 + propSpin);
+    ctx.stroke();
+  }
+
+  private drawPogoChassis(
+    ctx: CanvasRenderingContext2D,
+    cfg: VehicleConfig,
+    w: number,
+    h: number,
+    zoom: number
+  ): void {
+    // Exposed orange twin reactor coils
+    ctx.strokeStyle = cfg.accentColor;
+    ctx.lineWidth = Math.max(3, zoom * 0.1);
+    ctx.beginPath();
+    ctx.arc(0, h * 0.05, w * 0.4, 0, Math.PI);
+    ctx.stroke();
+
+    // Rounded buggy capsule shell
+    ctx.fillStyle = cfg.bodyColor;
+    ctx.strokeStyle = '#0F172A';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.roundRect(-w * 0.46, -h * 0.48, w * 0.92, h * 0.62, zoom * 0.38);
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.fillStyle = cfg.secondaryColor;
+    ctx.beginPath();
+    ctx.arc(0, -h * 0.15, zoom * 0.22, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  private drawHovercraftChassis(
+    ctx: CanvasRenderingContext2D,
+    cfg: VehicleConfig,
+    w: number,
+    h: number,
+    zoom: number,
+    timeSec: number
+  ): void {
+    // Inflated rubber air-cushion skirt
+    ctx.fillStyle = '#0F172A';
+    ctx.beginPath();
+    ctx.roundRect(-w * 0.52, -h * 0.02, w * 1.04, h * 0.34, zoom * 0.22);
+    ctx.fill();
+
+    ctx.fillStyle = cfg.bodyColor;
+    ctx.beginPath();
+    ctx.moveTo(-w * 0.48, 0);
+    ctx.lineTo(-w * 0.36, -h * 0.36);
+    ctx.lineTo(w * 0.22, -h * 0.36);
+    ctx.lineTo(w * 0.5, -h * 0.08);
+    ctx.lineTo(w * 0.5, h * 0.05);
+    ctx.closePath();
+    ctx.fill();
+
+    // Giant rear shroud turbine fan
+    ctx.fillStyle = cfg.accentColor;
+    ctx.beginPath();
+    ctx.arc(-w * 0.4, -h * 0.56, zoom * 0.34, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#0F172A';
+    ctx.save();
+    ctx.translate(-w * 0.4, -h * 0.56);
+    ctx.rotate(timeSec * 14);
+    ctx.fillRect(-zoom * 0.26, -zoom * 0.04, zoom * 0.52, zoom * 0.08);
+    ctx.restore();
+  }
+
+  private drawTrainChassis(
+    ctx: CanvasRenderingContext2D,
+    cfg: VehicleConfig,
+    w: number,
+    h: number,
+    zoom: number
+  ): void {
+    // Cowcatcher front wedge
+    ctx.fillStyle = cfg.secondaryColor;
+    ctx.beginPath();
+    ctx.moveTo(w * 0.44, h * 0.24);
+    ctx.lineTo(w * 0.56, h * 0.24);
+    ctx.lineTo(w * 0.44, -h * 0.08);
+    ctx.closePath();
+    ctx.fill();
+
+    // Cylindrical locomotive boiler
+    ctx.fillStyle = cfg.bodyColor;
+    ctx.strokeStyle = '#0F172A';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.roundRect(-w * 0.16, -h * 0.44, w * 0.62, h * 0.62, zoom * 0.16);
+    ctx.fill();
+    ctx.stroke();
+
+    // Rear conductor cabin
+    ctx.fillStyle = cfg.secondaryColor;
+    ctx.fillRect(-w * 0.48, -h * 0.72, w * 0.34, h * 0.9);
+
+    // Tall brass smokestack
+    ctx.fillStyle = cfg.accentColor;
+    ctx.fillRect(w * 0.26, -h * 0.78, zoom * 0.22, h * 0.36);
+  }
+
+  private drawRoverChassis(
+    ctx: CanvasRenderingContext2D,
+    cfg: VehicleConfig,
+    w: number,
+    h: number,
+    zoom: number
+  ): void {
+    // Gold thermal foil tub
+    ctx.fillStyle = cfg.accentColor;
+    ctx.fillRect(-w * 0.42, h * 0.02, w * 0.84, h * 0.22);
+
+    ctx.fillStyle = cfg.bodyColor;
+    ctx.strokeStyle = cfg.secondaryColor;
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.roundRect(-w * 0.46, -h * 0.34, w * 0.92, h * 0.44, zoom * 0.12);
+    ctx.fill();
+    ctx.stroke();
+
+    // Parabolic high-gain dish antenna
+    ctx.strokeStyle = '#F8FAFC';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(-w * 0.32, -h * 0.34);
+    ctx.lineTo(-w * 0.38, -h * 0.78);
+    ctx.stroke();
+    ctx.fillStyle = '#E2E8F0';
+    ctx.beginPath();
+    ctx.arc(-w * 0.38, -h * 0.82, zoom * 0.22, Math.PI * 0.7, Math.PI * 1.9);
+    ctx.fill();
+  }
+
+  private drawDragsterChassis(
+    ctx: CanvasRenderingContext2D,
+    cfg: VehicleConfig,
+    w: number,
+    h: number,
+    zoom: number
+  ): void {
+    // Needle-nose fuselage
+    ctx.fillStyle = cfg.bodyColor;
+    ctx.strokeStyle = '#0F172A';
+    ctx.lineWidth = 1.8;
+    ctx.beginPath();
+    ctx.moveTo(-w * 0.5, h * 0.14);
+    ctx.lineTo(-w * 0.48, -h * 0.44);
+    ctx.lineTo(-w * 0.1, -h * 0.52);
+    ctx.lineTo(w * 0.56, -h * 0.04);
+    ctx.lineTo(w * 0.52, h * 0.14);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+
+    // Giant tail fin & rocket bell
+    ctx.fillStyle = cfg.accentColor;
+    ctx.fillRect(-w * 0.48, -h * 0.98, zoom * 0.34, h * 0.56);
+    ctx.fillStyle = '#334155';
+    ctx.fillRect(-w * 0.55, -h * 0.2, zoom * 0.14, h * 0.34);
+  }
+
+  private drawUfoChassis(
+    ctx: CanvasRenderingContext2D,
+    cfg: VehicleConfig,
+    w: number,
+    h: number,
+    zoom: number,
+    timeSec: number
+  ): void {
+    // Glass alien canopy dome behind/over driver
+    ctx.fillStyle = 'rgba(56, 189, 248, 0.26)';
+    ctx.strokeStyle = cfg.accentColor;
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.arc(0, -h * 0.22, zoom * 0.58, Math.PI, 0);
+    ctx.fill();
+    ctx.stroke();
+
+    // Glowing flying saucer disc rim
+    ctx.fillStyle = cfg.bodyColor;
+    ctx.strokeStyle = '#0F172A';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.ellipse(0, 0, w * 0.52, h * 0.34, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+
+    // Animated saucer perimeter lights
+    for (let i = -3; i <= 3; i++) {
+      const active = Math.floor(timeSec * 8 + i + 10) % 2 === 0;
+      ctx.fillStyle = active ? '#FEF08A' : '#38BDF8';
+      ctx.beginPath();
+      ctx.arc(i * (w * 0.13), 0, zoom * 0.065, 0, Math.PI * 2);
+      ctx.fill();
+    }
   }
 }

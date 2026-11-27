@@ -15,7 +15,7 @@ import {
   Users,
   Wifi,
 } from 'lucide-react';
-import {TRACKS, TRACK_ORDER, VEHICLES} from '../game/data';
+import {DEFAULT_VEHICLE_ID, TRACKS, TRACK_ORDER, VEHICLES} from '../game/data';
 import {
   isNativeBluetoothAvailable,
   isNativeLanAvailable,
@@ -75,8 +75,17 @@ export const MultiplayerModal: React.FC<MultiplayerModalProps> = ({
     mp.phase === 'LOBBY_READY' ||
     mp.phase === 'COUNTDOWN';
 
+  // Always start on the Play Multiplayer mode chooser unless already in a live lobby/rematch
+  const [modeSelected, setModeSelected] = useState<boolean>(() => isInLobby);
+
   useEffect(() => {
-    if (!isInLobby) {
+    if (isInLobby) {
+      setModeSelected(true);
+    }
+  }, [isInLobby]);
+
+  useEffect(() => {
+    if (modeSelected && !isInLobby) {
       onStartDiscovery();
       return () => {
         onStopDiscovery();
@@ -84,7 +93,7 @@ export const MultiplayerModal: React.FC<MultiplayerModalProps> = ({
     }
     onStopDiscovery();
     return undefined;
-  }, [isInLobby, mp.mode, onStartDiscovery, onStopDiscovery]);
+  }, [modeSelected, isInLobby, mp.mode, onStartDiscovery, onStopDiscovery]);
 
   const handleCopyShareValue = (val: string) => {
     if (!val) return;
@@ -97,9 +106,21 @@ export const MultiplayerModal: React.FC<MultiplayerModalProps> = ({
     }
   };
 
-  const localVehicle = VEHICLES[save.selectedVehicle];
-  const peerVehicle = mp.peerProfile ? VEHICLES[mp.peerProfile.vehicleId] || VEHICLES.jeep : null;
-  const activeTrack = TRACKS[isInLobby ? mp.trackId : hostTrack];
+  const handleChooseWifi = () => {
+    onSelectMode(nativeLan ? 'lan' : 'ws');
+    setModeSelected(true);
+  };
+
+  const handleChooseBluetooth = () => {
+    onSelectMode('bt');
+    setModeSelected(true);
+  };
+
+  const localVehicle = VEHICLES[save.selectedVehicle] ?? VEHICLES[DEFAULT_VEHICLE_ID];
+  const peerVehicle = mp.peerProfile
+    ? VEHICLES[mp.peerProfile.vehicleId] ?? VEHICLES[DEFAULT_VEHICLE_ID]
+    : null;
+  const activeTrack = TRACKS[isInLobby ? mp.trackId : hostTrack] ?? TRACKS.countryside;
 
   return (
     <div className="absolute inset-0 bg-slate-950/94 flex flex-col p-4 sm:p-5 overflow-hidden">
@@ -111,6 +132,9 @@ export const MultiplayerModal: React.FC<MultiplayerModalProps> = ({
             onClick={() => {
               if (isInLobby) {
                 onDisconnect();
+              } else if (modeSelected) {
+                onStopDiscovery();
+                setModeSelected(false);
               } else {
                 onBack();
               }
@@ -122,55 +146,50 @@ export const MultiplayerModal: React.FC<MultiplayerModalProps> = ({
           </button>
           <div>
             <h2 className="text-lg sm:text-xl font-black text-white leading-tight flex items-center gap-2">
-              {isBt ? (
+              {!modeSelected && !isInLobby ? (
+                <>
+                  <Users className="w-5 h-5 text-sky-400 shrink-0" />
+                  <span>Play Multiplayer</span>
+                </>
+              ) : isBt ? (
                 <>
                   <Bluetooth className="w-5 h-5 text-indigo-400 shrink-0" />
-                  <span>2-Player Bluetooth Race</span>
+                  <span>Bluetooth Multiplayer</span>
                 </>
               ) : (
                 <>
                   <Wifi className="w-5 h-5 text-sky-400 shrink-0" />
-                  <span>2-Player Wi-Fi Race</span>
+                  <span>Wi-Fi Multiplayer</span>
                 </>
               )}
             </h2>
             <p className="text-xs text-slate-400">
-              {isBt
-                ? 'Direct phone-to-phone Bluetooth multiplayer without Wi-Fi or internet'
-                : mp.mode === 'lan'
-                  ? 'Direct Wi-Fi LAN between two Android phones on the same network'
-                  : 'Same-track real-time multiplayer via Wi-Fi Room Code'}
+              {!modeSelected && !isInLobby
+                ? 'Choose Wi-Fi Multiplayer or Bluetooth Multiplayer for 2-player real-time racing'
+                : isBt
+                  ? 'Direct phone-to-phone Bluetooth multiplayer without Wi-Fi or internet'
+                  : mp.mode === 'lan'
+                    ? 'Direct Wi-Fi LAN between two Android phones on the same network'
+                    : 'Same-track real-time multiplayer via Wi-Fi Room Code'}
             </p>
           </div>
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          {!isInLobby && (
-            <div className="flex items-center gap-1 p-1 bg-slate-900 border border-white/10 rounded-xl">
-              <button
-                type="button"
-                onClick={() => onSelectMode(nativeLan ? 'lan' : 'ws')}
-                className={`px-3 py-1.5 rounded-lg text-xs font-bold inline-flex items-center gap-1.5 whitespace-nowrap transition-colors ${
-                  !isBt ? 'bg-sky-500 text-slate-950' : 'text-slate-300 hover:text-white'
-                }`}
-              >
-                <Wifi className="w-3.5 h-3.5" />
-                Wi-Fi
-              </button>
-              <button
-                type="button"
-                onClick={() => onSelectMode('bt')}
-                className={`px-3 py-1.5 rounded-lg text-xs font-bold inline-flex items-center gap-1.5 whitespace-nowrap transition-colors ${
-                  isBt ? 'bg-indigo-400 text-slate-950' : 'text-slate-300 hover:text-white'
-                }`}
-              >
-                <Bluetooth className="w-3.5 h-3.5" />
-                Bluetooth
-              </button>
-            </div>
+          {modeSelected && !isInLobby && (
+            <button
+              type="button"
+              onClick={() => {
+                onStopDiscovery();
+                setModeSelected(false);
+              }}
+              className="px-3 py-1.5 rounded-xl bg-slate-900 border border-white/15 text-xs font-bold text-slate-200 hover:bg-slate-800 whitespace-nowrap"
+            >
+              Change Mode
+            </button>
           )}
 
-          {nativeLan && !isBt && !isInLobby && (
+          {modeSelected && nativeLan && !isBt && !isInLobby && (
             <div className="flex items-center gap-1 p-1 bg-slate-900 border border-white/10 rounded-xl">
               <button
                 type="button"
@@ -225,8 +244,71 @@ export const MultiplayerModal: React.FC<MultiplayerModalProps> = ({
         </div>
       )}
 
-      {/* Lobby View (Hosting / Connected / Waiting) */}
-      {isInLobby ? (
+      {/* Step 1: Choose Wi-Fi Multiplayer or Bluetooth Multiplayer */}
+      {!modeSelected && !isInLobby ? (
+        <div className="flex-1 flex flex-col justify-center items-center py-4 overflow-y-auto">
+          <div className="w-full max-w-4xl grid grid-cols-1 md:grid-cols-2 gap-4">
+            {/* Wi-Fi Multiplayer Card */}
+            <button
+              type="button"
+              onClick={handleChooseWifi}
+              className="group text-left bg-slate-900/90 hover:bg-slate-800/95 border border-sky-400/35 hover:border-sky-400 rounded-2xl p-6 flex flex-col justify-between gap-5 transition-all active:scale-[0.99] shadow-xl"
+            >
+              <div>
+                <div className="w-12 h-12 rounded-xl bg-sky-500/15 border border-sky-400/40 flex items-center justify-center mb-4">
+                  <Wifi className="w-6 h-6 text-sky-400" />
+                </div>
+                <div className="text-[11px] font-black uppercase tracking-wider text-sky-400 mb-1">
+                  WIRELESS NETWORK & ROOM CODE
+                </div>
+                <h3 className="text-xl font-black text-white mb-2">Wi-Fi Multiplayer</h3>
+                <p className="text-xs sm:text-sm text-slate-300 leading-relaxed">
+                  Race two devices simultaneously over the same Wi-Fi LAN or join with a 4-digit
+                  Room Code. Live car physics, custom abilities, and reduced opponent opacity.
+                </p>
+              </div>
+              <div className="flex items-center justify-between pt-3 border-t border-white/10">
+                <span className="text-xs font-bold text-slate-400">
+                  {nativeLan ? 'LAN Direct + Room Code ready' : 'Room Code ready'}
+                </span>
+                <span className="px-4 py-2 rounded-xl bg-sky-500 text-slate-950 font-black text-xs whitespace-nowrap group-hover:bg-sky-400">
+                  Open Wi-Fi Lobby
+                </span>
+              </div>
+            </button>
+
+            {/* Bluetooth Multiplayer Card */}
+            <button
+              type="button"
+              onClick={handleChooseBluetooth}
+              className="group text-left bg-slate-900/90 hover:bg-slate-800/95 border border-indigo-400/35 hover:border-indigo-400 rounded-2xl p-6 flex flex-col justify-between gap-5 transition-all active:scale-[0.99] shadow-xl"
+            >
+              <div>
+                <div className="w-12 h-12 rounded-xl bg-indigo-500/15 border border-indigo-400/40 flex items-center justify-center mb-4">
+                  <Bluetooth className="w-6 h-6 text-indigo-400" />
+                </div>
+                <div className="text-[11px] font-black uppercase tracking-wider text-indigo-400 mb-1">
+                  OFFLINE PEER-TO-PEER
+                </div>
+                <h3 className="text-xl font-black text-white mb-2">Bluetooth Multiplayer</h3>
+                <p className="text-xs sm:text-sm text-slate-300 leading-relaxed">
+                  Scan nearby Android phones, pair cleanly, host or join directly over Classic
+                  Bluetooth without needing any router, Wi-Fi, or internet connection.
+                </p>
+              </div>
+              <div className="flex items-center justify-between pt-3 border-t border-white/10">
+                <span className="text-xs font-bold text-slate-400">
+                  {nativeBt ? 'Bluetooth Adapter Ready' : 'Requires Android APK'}
+                </span>
+                <span className="px-4 py-2 rounded-xl bg-indigo-400 text-slate-950 font-black text-xs whitespace-nowrap group-hover:bg-indigo-300">
+                  Open Bluetooth Lobby
+                </span>
+              </div>
+            </button>
+          </div>
+        </div>
+      ) : isInLobby ? (
+        /* Lobby View (Hosting / Connected / Waiting) */
         <div className="flex-1 grid grid-cols-1 md:grid-cols-12 gap-4 pt-3 min-h-0 overflow-y-auto">
           {/* Left: Connection Info & Track Selector */}
           <div className="md:col-span-5 bg-slate-900/90 border border-white/10 rounded-xl p-4 flex flex-col justify-between gap-3">
@@ -480,15 +562,15 @@ export const MultiplayerModal: React.FC<MultiplayerModalProps> = ({
               <p className="text-xs text-slate-300 leading-relaxed mb-4">
                 Web browsers do not allow hosting Classic Bluetooth RFCOMM sockets or scanning/pairing
                 nearby phones directly. Install the Android APK on both phones to discover, pair,
-                host, and race over Bluetooth—or use Wi-Fi Room Code right here in the browser.
+                host, and race over Bluetooth—or choose Wi-Fi Multiplayer right here.
               </p>
               <button
                 type="button"
-                onClick={() => onSelectMode(nativeLan ? 'lan' : 'ws')}
+                onClick={handleChooseWifi}
                 className="px-5 py-3 rounded-xl bg-sky-500 text-slate-950 font-black text-sm hover:bg-sky-400 inline-flex items-center gap-2"
               >
                 <Wifi className="w-4 h-4" />
-                Switch to Wi-Fi Room Code
+                Use Wi-Fi Multiplayer
               </button>
             </div>
           </div>
@@ -786,7 +868,7 @@ export const MultiplayerModal: React.FC<MultiplayerModalProps> = ({
                 ) : (
                   mp.discoveredHosts.map((host) => {
                     const track = TRACKS[host.trackId] || TRACKS.countryside;
-                    const veh = VEHICLES[host.vehicleId] || VEHICLES.jeep;
+                    const veh = VEHICLES[host.vehicleId] || VEHICLES[DEFAULT_VEHICLE_ID];
                     return (
                       <div
                         key={host.id}

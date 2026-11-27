@@ -1,5 +1,13 @@
 import {gameAudio} from './audio';
-import {getUpgradeCost, MAX_UPGRADE_LEVEL} from './data';
+import {
+  getUpgradeCost,
+  MAX_NITRO_PER_GAME,
+  MAX_UPGRADE_LEVEL,
+  NITRO_BOOST_COST,
+  NITRO_DURATION_SEC,
+  NITRO_RECHARGE_SEC,
+  INITIAL_NITRO_STOCK,
+} from './data';
 import {getDifficultyLevel, getDifficultyProgress, TerrainWorld} from './terrain';
 import {
   GameOverSummary,
@@ -20,7 +28,7 @@ export interface Particle {
   maxLife: number;
   size: number;
   color: string;
-  kind: 'dust' | 'smoke' | 'spark' | 'coin' | 'snow';
+  kind: 'dust' | 'smoke' | 'spark' | 'coin' | 'snow' | 'nitro' | 'ability';
 }
 
 export interface FloatingText {
@@ -55,8 +63,14 @@ export interface VehicleState {
   headTiltVel: number;
 }
 
-const MAX_PARTICLES = 140;
-const MAX_POPUPS = 12;
+const MAX_PARTICLES = 180;
+const MAX_POPUPS = 14;
+
+export interface NitroTriggerResult {
+  activated: boolean;
+  bankDeducted: number;
+  reason?: string;
+}
 
 export class GameSimulation {
   public vehicleCfg: VehicleConfig;
@@ -74,6 +88,19 @@ export class GameSimulation {
   public trickBonusCoins = 0;
   public flips = 0;
 
+  // Nitro Boost state
+  public nitroStock = INITIAL_NITRO_STOCK;
+  public nitroCollectedTotal = INITIAL_NITRO_STOCK;
+  public nitroUsed = 0;
+  public nitroActiveTimer = 0;
+  public nitroRechargeRemaining = 0;
+  private nitroPendingRecharge = false;
+
+  // Vehicle Special Ability state
+  public abilityActiveTimer = 0;
+  public abilityCooldownRemaining = 0;
+  private shockSlamPending = false;
+
   private airTime = 0;
   private airAngleAccum = 0;
   private wasAirborne = false;
@@ -86,6 +113,7 @@ export class GameSimulation {
   private dustCooldown = 0;
   private smokeCooldown = 0;
   private snowCooldown = 0;
+  private fxCooldown = 0;
 
   // Derived upgrade stats
   private stiffness: number;
@@ -172,6 +200,172 @@ export class GameSimulation {
     }
   }
 
+  public get isNitroActive(): boolean {
+    return this.nitroActiveTimer > 0;
+  }
+
+  public get isAbilityActive(): boolean {
+    return this.abilityActiveTimer > 0;
+  }
+
+  public canRechargeNitro(): boolean {
+    return (
+      !this.isGameOver &&
+      this.v.fuel > 0 &&
+      this.nitroUsed < MAX_NITRO_PER_GAME &&
+      this.nitroStock > 0
+    );
+  }
+
+  public triggerNitro(bankCoins: number): NitroTriggerResult {
+    if (this.isGameOver) {
+      return {activated: false, bankDeducted: 0, reason: 'game_over'};
+    }
+    if (this.nitroUsed >= MAX_NITRO_PER_GAME) {
+      return {activated: false, bankDeducted: 0, reason: 'max_used'};
+    }
+    if (this.nitroActiveTimer > 0) {
+      return {activated: false, bankDeducted: 0, reason: 'active'};
+    }
+    if (this.nitroRechargeRemaining > 0) {
+      return {activated: false, bankDeducted: 0, reason: 'recharging'};
+    }
+    if (this.v.fuel <= 0) {
+      return {activated: false, bankDeducted: 0, reason: 'no_fuel'};
+    }
+    if (this.nitroStock <= 0) {
+      return {activated: false, bankDeducted: 0, reason: 'no_stock'};
+    }
+
+    const totalAvailable = Math.max(0, bankCoins) + this.runCoins;
+    if (totalAvailable < NITRO_BOOST_COST) {
+      return {activated: false, bankDeducted: 0, reason: 'no_coins'};
+    }
+
+    const bankDeducted = Math.min(Math.max(0, bankCoins), NITRO_BOOST_COST);
+    const runDeducted = NITRO_BOOST_COST - bankDeducted;
+    if (runDeducted > 0) {
+      this.runCoins = Math.max(0, this.runCoins - runDeducted);
+    }
+
+    this.nitroUsed++;
+    this.nitroStock--;
+    this.nitroActiveTimer = NITRO_DURATION_SEC;
+    this.nitroPendingRecharge = this.nitroUsed < MAX_NITRO_PER_GAME;
+    this.cameraShake = Math.max(this.cameraShake, 0.28);
+    gameAudio.playNitro();
+    this.spawnPopup(this.v.x, this.v.y + 1.5, `NITRO! -$${NITRO_BOOST_COST}`, '#38BDF8');
+
+    for (let i = 0; i < 12; i++) {
+      this.spawnParticle(
+        this.v.x - Math.cos(this.v.theta) * 1.1,
+        this.v.y - Math.sin(this.v.theta) * 1.1,
+        -Math.cos(this.v.theta) * (6 + Math.random() * 5),
+        -Math.sin(this.v.theta) * 4 + (Math.random() - 0.5) * 2.5,
+        0.13 + Math.random() * 0.08,
+        0.38,
+        i % 2 === 0 ? '#38BDF8' : '#F97316',
+        'nitro'
+      );
+    }
+
+    return {activated: true, bankDeducted};
+  }
+
+  public triggerAbility(): boolean {
+    if (this.isGameOver || this.v.fuel <= 0) return false;
+    if (this.abilityActiveTimer > 0 || this.abilityCooldownRemaining > 0) return false;
+
+    const ab = this.vehicleCfg.ability;
+    this.abilityActiveTimer = ab.durationSec;
+    this.abilityCooldownRemaining = 0;
+    gameAudio.playAbility();
+    this.spawnPopup(this.v.x, this.v.y + 1.65, ab.name.toUpperCase() + '!', '#A7F3D0');
+
+    if (ab.type === 'POWER_JUMP') {
+      const gravScale = this.trackCfg.gravity < 8 ? 0.65 : 1.0;
+      const jumpImpulse = (9.2 * gravScale) / Math.sqrt(Math.max(0.75, this.vehicleCfg.mass));
+      this.v.vy = Math.max(this.v.vy + jumpImpulse * 0.72, jumpImpulse);
+      this.v.vx += 2.2;
+      this.v.omega *= 0.45;
+      this.cameraShake = Math.max(this.cameraShake, 0.22);
+      for (let k = 0; k < 12; k++) {
+        const ang = Math.PI + (k / 11) * Math.PI;
+        this.spawnParticle(
+          this.v.x,
+          this.v.y - 0.35,
+          Math.cos(ang) * 4.5,
+          Math.sin(ang) * 2.4,
+          0.11,
+          0.42,
+          '#FACC15',
+          'ability'
+        );
+      }
+    } else if (ab.type === 'SHOCK_SLAM') {
+      this.shockSlamPending = true;
+      if (this.v.rearGrounded || this.v.frontGrounded) {
+        this.executeShockSlamImpact();
+      } else {
+        this.v.vy = Math.min(this.v.vy - 9.5, -10.5);
+      }
+    } else {
+      for (let k = 0; k < 10; k++) {
+        const ang = (k / 10) * Math.PI * 2;
+        this.spawnParticle(
+          this.v.x,
+          this.v.y,
+          Math.cos(ang) * 3.6,
+          Math.sin(ang) * 3.6,
+          0.1,
+          0.38,
+          this.vehicleCfg.accentColor,
+          'ability'
+        );
+      }
+    }
+
+    return true;
+  }
+
+  private executeShockSlamImpact(): void {
+    this.shockSlamPending = false;
+    this.cameraShake = Math.max(this.cameraShake, 0.72);
+    gameAudio.playBump(1);
+    this.v.vx += 4.2;
+
+    const quakeCoins = this.terrain.getItemsInRange(this.v.x - 9.5, this.v.x + 9.5);
+    let scooped = 0;
+    for (let i = 0; i < quakeCoins.length; i++) {
+      const it = quakeCoins[i];
+      if (!it.collected && it.kind === 'coin') {
+        it.collected = true;
+        this.runCoins += it.value;
+        scooped += it.value;
+      }
+    }
+    if (scooped > 0) {
+      gameAudio.playCoin(3);
+      this.spawnPopup(this.v.x, this.v.y + 2.0, `SLAM SCOOP +$${scooped}`, '#FDE047');
+    } else {
+      this.spawnPopup(this.v.x, this.v.y + 1.8, 'SEISMIC QUAKE!', '#FB923C');
+    }
+
+    for (let i = 0; i < 14; i++) {
+      const side = i % 2 === 0 ? 1 : -1;
+      this.spawnParticle(
+        this.v.x + side * (0.4 + Math.random() * 1.4),
+        this.terrain.getHeight(this.v.x) + 0.15,
+        side * (3 + Math.random() * 5),
+        1.2 + Math.random() * 3.5,
+        0.13,
+        0.48,
+        '#FB923C',
+        'ability'
+      );
+    }
+  }
+
   private spawnParticle(
     x: number,
     y: number,
@@ -240,6 +434,33 @@ export class GameSimulation {
     const v = this.v;
     const cfg = this.vehicleCfg;
     const grav = this.trackCfg.gravity;
+    const abType = cfg.ability.type;
+
+    // Update Nitro active & conditional recharge timers
+    if (this.nitroActiveTimer > 0) {
+      this.nitroActiveTimer = Math.max(0, this.nitroActiveTimer - dt);
+      if (this.nitroActiveTimer <= 0 && this.nitroPendingRecharge) {
+        this.nitroPendingRecharge = false;
+        this.nitroRechargeRemaining = NITRO_RECHARGE_SEC;
+      }
+    } else if (this.nitroRechargeRemaining > 0 && this.canRechargeNitro()) {
+      // Only recharges when game mechanics allow it (has fuel, stock > 0, under 10 uses, not crashed)
+      this.nitroRechargeRemaining = Math.max(0, this.nitroRechargeRemaining - dt);
+    }
+
+    // Update Special Ability active & cooldown timers
+    if (this.abilityActiveTimer > 0) {
+      this.abilityActiveTimer = Math.max(0, this.abilityActiveTimer - dt);
+      if (this.abilityActiveTimer <= 0) {
+        this.abilityCooldownRemaining = cfg.ability.cooldownSec;
+        this.shockSlamPending = false;
+      }
+    } else if (this.abilityCooldownRemaining > 0 && v.fuel > 0) {
+      this.abilityCooldownRemaining = Math.max(0, this.abilityCooldownRemaining - dt);
+    }
+
+    const nitroOn = this.nitroActiveTimer > 0;
+    const abilityOn = this.abilityActiveTimer > 0;
 
     // Generate upcoming terrain ahead of vehicle
     this.terrain.ensureGeneratedUntil(v.x + 140);
@@ -251,7 +472,7 @@ export class GameSimulation {
     const brakeActive = hasFuel && input.brake;
 
     if (hasFuel) {
-      const burnFactor = throttleActive ? 1.0 : brakeActive ? 0.45 : 0.16;
+      const burnFactor = nitroOn ? 1.15 : throttleActive ? 1.0 : brakeActive ? 0.45 : 0.16;
       v.fuel = Math.max(0, v.fuel - cfg.fuelBurnRate * this.fuelDrainMult * burnFactor * dt);
     }
 
@@ -263,10 +484,56 @@ export class GameSimulation {
     const sinT = Math.sin(v.theta);
 
     let fxTotal = 0;
+    const isLowDragAero = cfg.category === 'sports' || cfg.category === 'supercar';
     const aeroDownforce =
-      cfg.category === 'sports' ? cfg.mass * Math.min(7.5, Math.abs(v.vx) * 0.28) : 0;
+      isLowDragAero && !(abilityOn && (abType === 'GLIDE_WINGS' || abType === 'THRUSTER_FLIGHT' || abType === 'TIME_FLOAT'))
+        ? cfg.mass * Math.min(7.5, Math.abs(v.vx) * 0.28)
+        : 0;
     let fyTotal = -cfg.mass * grav - aeroDownforce;
     let tauTotal = 0;
+
+    // Ability-based torque & wheel speed multipliers
+    const overdriveOn = abilityOn && abType === 'OVERDRIVE_SURGE';
+    const magGripOn = abilityOn && abType === 'MAG_GRIP';
+    const torqueMult = (nitroOn ? 1.85 : 1.0) * (overdriveOn ? 1.62 : 1.0);
+    const wheelSpeedMult = (nitroOn ? 1.48 : 1.0) * (overdriveOn ? 1.38 : 1.0);
+    const gripBonusMult = magGripOn ? 1.85 : 1.0;
+
+    // Direct Nitro Boost forward propulsion
+    if (nitroOn) {
+      const thrustMag = cfg.mass * 16.5;
+      const forwardPitch = Math.max(-0.35, Math.min(0.45, v.theta));
+      fxTotal += thrustMag * Math.cos(forwardPitch);
+      fyTotal += thrustMag * Math.sin(forwardPitch) * 0.65;
+    }
+
+    // Active Special Ability forces
+    if (abilityOn) {
+      if (abType === 'THRUSTER_FLIGHT') {
+        const pitch = Math.max(-0.25, Math.min(0.45, v.theta));
+        fxTotal += cfg.mass * (9.5 + Math.cos(pitch) * 6.5);
+        fyTotal += cfg.mass * (grav * 1.18);
+      } else if (abType === 'TIME_FLOAT') {
+        fyTotal += cfg.mass * grav * 0.52;
+        fxTotal += cfg.mass * 3.8;
+      } else if (abType === 'HOVER_CUSHION') {
+        const groundH = this.terrain.getHeight(v.x);
+        const clearance = v.y - groundH;
+        if (clearance < 2.2) {
+          const targetH = 1.55;
+          const hoverErr = targetH - clearance;
+          fyTotal += cfg.mass * Math.max(0, grav * 0.95 + hoverErr * 18 - v.vy * 4.2);
+          fxTotal += cfg.mass * 5.2;
+        }
+      } else if (abType === 'MAG_GRIP') {
+        const groundH = this.terrain.getHeight(v.x);
+        if (v.y - groundH < 2.1) {
+          const gNorm = this.terrain.getNormal(v.x);
+          fxTotal -= gNorm.nx * cfg.mass * 12.5;
+          fyTotal -= gNorm.ny * cfg.mass * 12.5;
+        }
+      }
+    }
 
     // Helper for solving a wheel-suspension unit
     const solveWheel = (
@@ -289,12 +556,10 @@ export class GameSimulation {
       }
 
       const comp = Math.min(rawPen, cfg.suspensionTravel + 0.38);
-      // Velocity at wheel contact
       const velX = v.vx - v.omega * ry;
       const velY = v.vy + v.omega * rx;
       const vNormal = velX * norm.nx + velY * norm.ny;
 
-      // Extra stiff bump stop when compressed beyond suspensionTravel
       const bumpExcess = Math.max(0, rawPen - cfg.suspensionTravel);
       const fSpring =
         comp * this.stiffness + bumpExcess * this.stiffness * 2.8 - vNormal * this.damping;
@@ -304,43 +569,38 @@ export class GameSimulation {
       fyTotal += fNormal * norm.ny;
       tauTotal += rx * (fNormal * norm.ny) - ry * (fNormal * norm.nx);
 
-      // Terrain tangent pointing forward (rightward)
       const tx = norm.ny;
       const ty = -norm.nx;
       const vTangent = velX * tx + velY * ty;
 
-      // Drive / Brake forces along tangent
       let fTangent = 0;
-      if (throttleActive && isDriven) {
-        const speedRatio = Math.min(1, Math.max(0, vTangent / (this.maxWheelSpeed * cfg.wheelRadius)));
-        const availTorque = this.torque * (1.12 - speedRatio * 0.72);
+      const effMaxWheel = this.maxWheelSpeed * wheelSpeedMult;
+      const effTorque = this.torque * torqueMult;
+
+      if ((throttleActive || nitroOn) && isDriven) {
+        const speedRatio = Math.min(1, Math.max(0, vTangent / (effMaxWheel * cfg.wheelRadius)));
+        const availTorque = effTorque * (1.12 - speedRatio * 0.72);
         fTangent += availTorque / cfg.wheelRadius;
       } else if (brakeActive) {
         if (vTangent > 1.2) {
-          // Strong braking
           fTangent -= 26;
         } else if (isDriven) {
-          // Reverse gear
           const revRatio = Math.min(1, Math.max(0, -vTangent / (this.maxWheelSpeed * 0.45 * cfg.wheelRadius)));
-          fTangent -= this.torque * 0.58 * (1 - revRatio * 0.7) / cfg.wheelRadius;
+          fTangent -= (this.torque * 0.58 * (1 - revRatio * 0.7)) / cfg.wheelRadius;
         }
       } else {
-        // Gentle rolling friction
         fTangent -= vTangent * 0.45;
       }
 
-      // Clamp tangent force by tire traction (smoothly demands more throttle control at high distance)
       const diffFactor = getDifficultyProgress(this.maxDistance);
-      const effectiveGrip = this.grip * (1 - diffFactor * 0.14);
+      const effectiveGrip = this.grip * gripBonusMult * (1 - diffFactor * 0.14);
       const maxTraction = fNormal * effectiveGrip * 1.45;
       fTangent = Math.max(-maxTraction, Math.min(maxTraction, fTangent));
 
       fxTotal += fTangent * tx;
       fyTotal += fTangent * ty;
-      // Use realistic low center-of-mass lever arm (0.38) so accelerating pops controlled wheelies without instant flat-ground flips
-      tauTotal += rx * (fTangent * ty) - (ry * 0.38) * (fTangent * tx);
+      tauTotal += rx * (fTangent * ty) - ry * 0.38 * (fTangent * tx);
 
-      // Visual wheel hub pushed up along local up axis (-sinT, cosT)
       const visualComp = Math.min(comp, cfg.suspensionTravel);
       const worldX = restX - visualComp * sinT;
       const worldY = restY + visualComp * cosT;
@@ -358,53 +618,74 @@ export class GameSimulation {
     v.frontGrounded = front.grounded;
     const anyGrounded = rear.grounded || front.grounded;
 
-    // Hard landing impact feedback
-    if (!prevGrounded && anyGrounded && v.vy < -4.2) {
-      const impact = Math.min(1, (-v.vy - 4.2) / 10);
-      gameAudio.playBump(impact);
-      this.cameraShake = Math.max(this.cameraShake, impact * 0.35);
-      for (let i = 0; i < 6; i++) {
-        this.spawnParticle(
-          v.x + (Math.random() - 0.5) * 1.5,
-          this.terrain.getHeight(v.x),
-          (Math.random() - 0.5) * 4,
-          1 + Math.random() * 2.5,
-          0.09 + Math.random() * 0.08,
-          0.35 + Math.random() * 0.25,
-          this.trackCfg.particleColor,
-          'dust'
-        );
+    // Hard landing impact feedback + Shock Slam landing trigger
+    if (!prevGrounded && anyGrounded) {
+      if (this.shockSlamPending) {
+        this.executeShockSlamImpact();
+      } else if (v.vy < -4.2) {
+        const impact = Math.min(1, (-v.vy - 4.2) / 10);
+        gameAudio.playBump(impact);
+        this.cameraShake = Math.max(this.cameraShake, impact * 0.35);
+        for (let i = 0; i < 6; i++) {
+          this.spawnParticle(
+            v.x + (Math.random() - 0.5) * 1.5,
+            this.terrain.getHeight(v.x),
+            (Math.random() - 0.5) * 4,
+            1 + Math.random() * 2.5,
+            0.09 + Math.random() * 0.08,
+            0.35 + Math.random() * 0.25,
+            this.trackCfg.particleColor,
+            'dust'
+          );
+        }
       }
     }
 
-    // Air control & flip tracking
+    // Air control, gliding wings, stunt gyro & flip tracking
     if (!anyGrounded) {
       this.airTime += dt;
       this.wasAirborne = true;
+
+      const gyroMult = abilityOn && abType === 'STUNT_GYRO' ? 2.15 : 1.0;
+      const effAirPitch = cfg.airPitchTorque * gyroMult;
+
+      if (abilityOn && abType === 'GLIDE_WINGS') {
+        if (v.vy < 0) {
+          const glideLift = Math.min(cfg.mass * grav * 0.86, -v.vy * cfg.mass * 4.2 + Math.abs(v.vx) * 0.28);
+          fyTotal += glideLift;
+        }
+        fxTotal += cfg.mass * 2.4;
+        if (!throttleActive && !brakeActive) {
+          tauTotal += (0.06 - v.theta) * 4.5;
+        }
+      }
+
       if (throttleActive) {
-        tauTotal += cfg.airPitchTorque; // pitch nose UP (backflip)
+        tauTotal += effAirPitch; // pitch nose UP (backflip)
       }
       if (brakeActive) {
-        tauTotal -= cfg.airPitchTorque; // pitch nose DOWN (frontflip)
+        tauTotal -= effAirPitch; // pitch nose DOWN (frontflip)
       }
       this.airAngleAccum += v.omega * dt;
       if (Math.abs(this.airAngleAccum) >= Math.PI * 1.85) {
         const isBackflip = this.airAngleAccum > 0;
         this.airAngleAccum -= Math.sign(this.airAngleAccum) * Math.PI * 2;
         this.flips++;
-        this.trickBonusCoins += 1000;
-        this.runCoins += 1000;
+        const gyroBonus = abilityOn && abType === 'STUNT_GYRO' ? 350 : 0;
+        const flipCoins = 1000 + gyroBonus;
+        this.trickBonusCoins += flipCoins;
+        this.runCoins += flipCoins;
         gameAudio.playFlip();
         this.spawnPopup(
           v.x,
           v.y + 1.8,
-          isBackflip ? 'BACKFLIP +1000' : 'FRONTFLIP +1000',
+          isBackflip ? `BACKFLIP +${flipCoins}` : `FRONTFLIP +${flipCoins}`,
           '#FDE047'
         );
       }
     } else {
       if (this.wasAirborne && this.airTime > 1.15) {
-        const bonus = Math.min(750, Math.round(this.airTime * 150 / 25) * 25);
+        const bonus = Math.min(750, Math.round((this.airTime * 150) / 25) * 25);
         this.trickBonusCoins += bonus;
         this.runCoins += bonus;
         this.spawnPopup(v.x, v.y + 1.4, `AIRTIME +${bonus}`, '#38BDF8');
@@ -414,11 +695,13 @@ export class GameSimulation {
       this.wasAirborne = false;
     }
 
-    // Aerodynamic drag & angular damping (slightly looser air damping at higher difficulty)
+    // Aerodynamic drag & angular damping
     const diffFactor = getDifficultyProgress(this.maxDistance);
-    fxTotal -= v.vx * Math.abs(v.vx) * 0.018 + v.vx * 0.14;
+    const dragFactor = nitroOn ? 0.012 : 0.018;
+    fxTotal -= v.vx * Math.abs(v.vx) * dragFactor + v.vx * 0.14;
     fyTotal -= v.vy * 0.12;
-    tauTotal -= v.omega * (anyGrounded ? 2.4 : Math.max(0.55, 0.9 - diffFactor * 0.25));
+    const airAngDamp = abilityOn && abType === 'STUNT_GYRO' ? 0.3 : Math.max(0.55, 0.9 - diffFactor * 0.25);
+    tauTotal -= v.omega * (anyGrounded ? 2.4 : airAngDamp);
 
     // Integrate linear & angular motion
     v.vx += (fxTotal / cfg.mass) * dt;
@@ -443,23 +726,26 @@ export class GameSimulation {
     }
 
     // Wheel spin visual + RPM calculation
+    const effMaxWheel = this.maxWheelSpeed * wheelSpeedMult;
     const targetWheelOmega = anyGrounded
-      ? v.vx / cfg.wheelRadius + (throttleActive ? 3.5 : 0)
-      : throttleActive
-        ? this.maxWheelSpeed * 0.85
+      ? v.vx / cfg.wheelRadius + (throttleActive || nitroOn ? 3.5 : 0)
+      : throttleActive || nitroOn
+        ? effMaxWheel * 0.85
         : brakeActive
           ? -12
           : v.wheelOmega * 0.97;
     v.wheelOmega += (targetWheelOmega - v.wheelOmega) * Math.min(1, dt * 10);
     v.wheelAngle += v.wheelOmega * dt;
 
-    const targetRpm = throttleActive
-      ? Math.min(1, 0.35 + Math.abs(v.wheelOmega) / this.maxWheelSpeed)
-      : Math.min(0.6, 0.12 + Math.abs(v.vx) / 26);
+    const targetRpm = nitroOn
+      ? 1.0
+      : throttleActive
+        ? Math.min(1, 0.35 + Math.abs(v.wheelOmega) / effMaxWheel)
+        : Math.min(0.6, 0.12 + Math.abs(v.vx) / 26);
     v.rpmRatio += (targetRpm - v.rpmRatio) * Math.min(1, dt * 8);
-    gameAudio.updateEngine(v.rpmRatio, throttleActive);
+    gameAudio.updateEngine(v.rpmRatio, throttleActive || nitroOn);
 
-    // Driver head spring-damper physics (subtle vertical & tilt bobble only)
+    // Driver head spring-damper physics
     const bobForce = -110 * v.headBobOffset - 11 * v.headBobVel - (fyTotal / cfg.mass + grav) * 0.012;
     v.headBobVel += bobForce * dt;
     v.headBobOffset = Math.max(-0.14, Math.min(0.14, v.headBobOffset + v.headBobVel * dt));
@@ -467,6 +753,38 @@ export class GameSimulation {
     const tiltForce = -85 * v.headTiltOffset - 9 * v.headTiltVel - (fxTotal / cfg.mass) * 0.014;
     v.headTiltVel += tiltForce * dt;
     v.headTiltOffset = Math.max(-0.22, Math.min(0.22, v.headTiltOffset + v.headTiltVel * dt));
+
+    // Continuous Nitro & Ability particles
+    this.fxCooldown -= dt;
+    if ((nitroOn || abilityOn) && this.fxCooldown <= 0) {
+      this.fxCooldown = 0.032;
+      if (nitroOn) {
+        const exhX = v.x - cfg.chassisWidth * 0.48 * cosT;
+        const exhY = v.y - cfg.chassisWidth * 0.48 * sinT;
+        this.spawnParticle(
+          exhX,
+          exhY,
+          -cosT * (7 + Math.random() * 4),
+          -sinT * 4 + (Math.random() - 0.5) * 1.4,
+          0.14 + Math.random() * 0.08,
+          0.26,
+          Math.random() > 0.4 ? '#38BDF8' : '#FB923C',
+          'nitro'
+        );
+      }
+      if (abilityOn && (abType === 'THRUSTER_FLIGHT' || abType === 'GLIDE_WINGS' || abType === 'TIME_FLOAT')) {
+        this.spawnParticle(
+          v.x - cosT * 0.8 + (Math.random() - 0.5) * 0.5,
+          v.y - sinT * 0.8 - 0.2,
+          -cosT * 3 + (Math.random() - 0.5) * 1.5,
+          -1.5 + Math.random() * 1.5,
+          0.11,
+          0.32,
+          cfg.accentColor,
+          'ability'
+        );
+      }
+    }
 
     // Tire spray & exhaust smoke particles
     this.dustCooldown -= dt;
@@ -487,7 +805,7 @@ export class GameSimulation {
     }
 
     this.smokeCooldown -= dt;
-    if (throttleActive && this.smokeCooldown <= 0) {
+    if (throttleActive && !nitroOn && this.smokeCooldown <= 0) {
       this.smokeCooldown = 0.075;
       const exhLocalX = -cfg.chassisWidth * 0.45;
       const exhLocalY = -0.1;
@@ -528,14 +846,27 @@ export class GameSimulation {
       this.maxDistance = currentMeters;
     }
 
-    // Collect coins & fuel cans
-    const nearby = this.terrain.getItemsInRange(v.x - 3.5, v.x + 3.5);
+    // Collect coins (with optional Coin Magnet pull), fuel cans & nitro canisters
+    const magnetActive = abilityOn && abType === 'COIN_MAGNET';
+    const scanRange = magnetActive ? 12.0 : 3.6;
+    const nearby = this.terrain.getItemsInRange(v.x - scanRange, v.x + scanRange);
     for (let i = 0; i < nearby.length; i++) {
       const item = nearby[i];
+      if (magnetActive && item.kind === 'coin') {
+        const mdx = v.x - item.x;
+        const mdy = v.y - item.y;
+        const mDist = Math.hypot(mdx, mdy);
+        if (mDist > 0.2 && mDist < 11.5) {
+          const pull = Math.min(mDist, 22 * dt);
+          item.x += (mdx / mDist) * pull;
+          item.y += (mdy / mDist) * pull;
+        }
+      }
+
       const dx = item.x - v.x;
       const dy = item.y - v.y;
       const distSq = dx * dx + dy * dy;
-      const pickRadius = item.kind === 'fuel' ? 1.85 : 1.55;
+      const pickRadius = item.kind === 'fuel' || item.kind === 'nitro' ? 1.95 : 1.65;
       if (distSq <= pickRadius * pickRadius) {
         item.collected = true;
         if (item.kind === 'coin') {
@@ -554,6 +885,35 @@ export class GameSimulation {
               0.35,
               '#FACC15',
               'coin'
+            );
+          }
+        } else if (item.kind === 'nitro') {
+          if (this.nitroCollectedTotal < MAX_NITRO_PER_GAME) {
+            this.nitroCollectedTotal++;
+            this.nitroStock++;
+            gameAudio.playNitroPickup();
+            this.spawnPopup(
+              item.x,
+              item.y + 0.9,
+              `NITRO +1 (${this.nitroStock} READY)`,
+              '#38BDF8'
+            );
+          } else {
+            this.runCoins += 100;
+            gameAudio.playCoin(3);
+            this.spawnPopup(item.x, item.y + 0.9, 'NITRO MAX · +$100', '#FDE047');
+          }
+          for (let k = 0; k < 8; k++) {
+            const ang = (k / 8) * Math.PI * 2;
+            this.spawnParticle(
+              item.x,
+              item.y,
+              Math.cos(ang) * 3.8,
+              Math.sin(ang) * 3.8 + 1.4,
+              0.11,
+              0.42,
+              '#38BDF8',
+              'nitro'
             );
           }
         } else {
@@ -586,7 +946,6 @@ export class GameSimulation {
     const inverted = Math.cos(v.theta) < 0.08;
     if (inverted && headY - cfg.headClearanceRadius <= headGroundY) {
       this.upsideDownTimer += dt;
-      // Instant crash if hard strike or without rollcage, brief grace on rollcage scrape
       const threshold = cfg.hasRollCage ? 0.14 : 0.03;
       if (this.upsideDownTimer >= threshold || v.vy < -3.0) {
         this.triggerGameOver('crash', headX, headGroundY);
@@ -609,6 +968,8 @@ export class GameSimulation {
 
   private triggerGameOver(reason: 'crash' | 'out_of_fuel', fxX: number, fxY: number): void {
     this.isGameOver = true;
+    this.nitroActiveTimer = 0;
+    this.abilityActiveTimer = 0;
     gameAudio.stopEngine();
 
     if (reason === 'crash') {
@@ -641,6 +1002,7 @@ export class GameSimulation {
       runCoins: this.runCoins,
       trickBonusCoins: this.trickBonusCoins,
       flips: this.flips,
+      nitroUsedCount: this.nitroUsed,
     };
   }
 
@@ -679,6 +1041,38 @@ export class GameSimulation {
   }
 
   public getHudSnapshot(totalCoins: number): HudSnapshot {
+    const ab = this.vehicleCfg.ability;
+    const nitroActiveRatio =
+      this.nitroActiveTimer > 0 ? Math.min(1, this.nitroActiveTimer / NITRO_DURATION_SEC) : 0;
+    const nitroRechargeRatio =
+      this.nitroRechargeRemaining > 0
+        ? Math.max(0, 1 - this.nitroRechargeRemaining / NITRO_RECHARGE_SEC)
+        : 1;
+
+    let nitroBlockedReason: HudSnapshot['nitroBlockedReason'] = 'ready';
+    if (this.nitroUsed >= MAX_NITRO_PER_GAME) {
+      nitroBlockedReason = 'max_used';
+    } else if (this.nitroActiveTimer > 0) {
+      nitroBlockedReason = 'active';
+    } else if (this.v.fuel <= 0) {
+      nitroBlockedReason = 'no_fuel';
+    } else if (this.nitroStock <= 0) {
+      nitroBlockedReason = 'no_stock';
+    } else if (this.nitroRechargeRemaining > 0) {
+      nitroBlockedReason = 'recharging';
+    } else if (totalCoins < NITRO_BOOST_COST) {
+      nitroBlockedReason = 'no_coins';
+    }
+
+    const abilityActiveRatio =
+      this.abilityActiveTimer > 0
+        ? Math.min(1, this.abilityActiveTimer / Math.max(0.1, ab.durationSec))
+        : 0;
+    const abilityCooldownRatio =
+      this.abilityCooldownRemaining > 0
+        ? Math.max(0, 1 - this.abilityCooldownRemaining / Math.max(0.1, ab.cooldownSec))
+        : 1;
+
     return {
       distance: this.maxDistance,
       bestDistance: Math.max(this.bestDistance, this.maxDistance),
@@ -691,6 +1085,24 @@ export class GameSimulation {
       flipsInRun: this.flips,
       lowFuel: this.v.fuel > 0 && this.v.fuel < 22,
       difficultyLevel: getDifficultyLevel(this.maxDistance),
+      nitroStock: this.nitroStock,
+      nitroUsed: this.nitroUsed,
+      nitroMaxPerGame: MAX_NITRO_PER_GAME,
+      nitroCollectedTotal: this.nitroCollectedTotal,
+      nitroCost: NITRO_BOOST_COST,
+      nitroActiveRatio,
+      nitroRechargeRatio,
+      nitroCanRecharge: this.canRechargeNitro(),
+      nitroBlockedReason,
+      abilityName: ab.name,
+      abilityType: ab.type,
+      abilityActiveRatio,
+      abilityCooldownRatio,
+      abilityReady:
+        !this.isGameOver &&
+        this.v.fuel > 0 &&
+        this.abilityActiveTimer <= 0 &&
+        this.abilityCooldownRemaining <= 0,
     };
   }
 }
