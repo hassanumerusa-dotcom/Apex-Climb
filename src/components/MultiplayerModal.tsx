@@ -79,6 +79,10 @@ export const MultiplayerModal: React.FC<MultiplayerModalProps> = ({
   const [modeSelected, setModeSelected] = useState<boolean>(() => isInLobby);
 
   useEffect(() => {
+    setHostTrack(save.selectedTrack);
+  }, [save.selectedTrack]);
+
+  useEffect(() => {
     if (isInLobby) {
       setModeSelected(true);
     }
@@ -393,7 +397,7 @@ export const MultiplayerModal: React.FC<MultiplayerModalProps> = ({
                   {mp.role === 'host' ? 'SELECT TRACK' : 'SELECTED TRACK'}
                 </div>
                 {mp.role === 'host' ? (
-                  <div className="grid grid-cols-2 gap-1.5">
+                  <div className="grid grid-cols-2 gap-1.5 max-h-48 overflow-y-auto pr-1">
                     {TRACK_ORDER.map((tid) => {
                       const t = TRACKS[tid];
                       const selected = mp.trackId === tid;
@@ -621,7 +625,7 @@ export const MultiplayerModal: React.FC<MultiplayerModalProps> = ({
                   </p>
 
                   <div className="text-[11px] font-bold text-slate-400 mb-1.5">TRACK</div>
-                  <div className="grid grid-cols-2 gap-1.5 mb-3">
+                  <div className="grid grid-cols-2 gap-1.5 mb-3 max-h-48 overflow-y-auto pr-1">
                     {TRACK_ORDER.map((tid) => {
                       const t = TRACKS[tid];
                       const selected = hostTrack === tid;
@@ -767,7 +771,7 @@ export const MultiplayerModal: React.FC<MultiplayerModalProps> = ({
               </p>
 
               <div className="text-[11px] font-bold text-slate-400 mb-1.5">TRACK</div>
-              <div className="grid grid-cols-2 gap-1.5 mb-3">
+              <div className="grid grid-cols-2 gap-1.5 mb-3 max-h-48 overflow-y-auto pr-1">
                 {TRACK_ORDER.map((tid) => {
                   const t = TRACKS[tid];
                   const selected = hostTrack === tid;

@@ -3,7 +3,7 @@ import {SaveData, TrackId, UpgradeLevels, VehicleId} from './types';
 
 const STORAGE_KEY = 'apex_climb_save_v1';
 const DRIVER_STORAGE_KEY = 'apex_climb_driver_v1';
-const CURRENT_SAVE_VERSION = 3;
+const CURRENT_SAVE_VERSION = 4;
 
 const DEFAULT_UPGRADES: UpgradeLevels = {
   engine: 1,
@@ -22,6 +22,17 @@ function createAllUpgrades(
   return result;
 }
 
+function createBestDistances(
+  existing?: Partial<Record<TrackId, number>>
+): Record<TrackId, number> {
+  const result = {} as Record<TrackId, number>;
+  for (const id of TRACK_ORDER) {
+    const val = existing?.[id];
+    result[id] = typeof val === 'number' && Number.isFinite(val) && val >= 0 ? val : 0;
+  }
+  return result;
+}
+
 export function createDefaultSave(): SaveData {
   return {
     saveVersion: CURRENT_SAVE_VERSION,
@@ -29,14 +40,9 @@ export function createDefaultSave(): SaveData {
     selectedVehicle: DEFAULT_VEHICLE_ID,
     selectedTrack: 'countryside',
     unlockedVehicles: [DEFAULT_VEHICLE_ID],
-    unlockedTracks: ['countryside', 'desert'],
+    unlockedTracks: [...TRACK_ORDER],
     upgrades: createAllUpgrades(),
-    bestDistances: {
-      countryside: 0,
-      desert: 0,
-      arctic: 0,
-      moon: 0,
-    },
+    bestDistances: createBestDistances(),
     muted: false,
     musicEnabled: true,
     showControlHints: true,
@@ -51,16 +57,15 @@ export function loadSaveData(): SaveData {
     if (!raw) return fallback;
     const parsed = JSON.parse(raw) as Partial<SaveData>;
 
-    const validTrackIds: TrackId[] = TRACK_ORDER;
+    const validTrackSet = new Set<TrackId>(TRACK_ORDER);
     const rawUnlockedTracks = Array.isArray(parsed.unlockedTracks)
-      ? parsed.unlockedTracks.filter((id): id is TrackId => validTrackIds.includes(id as TrackId))
-      : fallback.unlockedTracks;
-    const unlockedTracks = Array.from(
-      new Set<TrackId>(['countryside', 'desert', ...rawUnlockedTracks])
-    );
+      ? parsed.unlockedTracks.filter((id): id is TrackId => validTrackSet.has(id as TrackId))
+      : [];
+    // Ensure all 11 maps are unlocked and selectable
+    const unlockedTracks = Array.from(new Set<TrackId>([...TRACK_ORDER, ...rawUnlockedTracks]));
 
     const selectedTrack =
-      parsed.selectedTrack && validTrackIds.includes(parsed.selectedTrack as TrackId)
+      parsed.selectedTrack && validTrackSet.has(parsed.selectedTrack as TrackId)
         ? (parsed.selectedTrack as TrackId)
         : fallback.selectedTrack;
 
@@ -88,12 +93,7 @@ export function loadSaveData(): SaveData {
       unlockedVehicles: Array.from(new Set<VehicleId>(rawUnlockedVehicles)),
       unlockedTracks,
       upgrades: createAllUpgrades(parsed.upgrades),
-      bestDistances: {
-        countryside: parsed.bestDistances?.countryside ?? 0,
-        desert: parsed.bestDistances?.desert ?? 0,
-        arctic: parsed.bestDistances?.arctic ?? 0,
-        moon: parsed.bestDistances?.moon ?? 0,
-      },
+      bestDistances: createBestDistances(parsed.bestDistances),
       muted: Boolean(parsed.muted),
       musicEnabled: parsed.musicEnabled !== undefined ? Boolean(parsed.musicEnabled) : true,
       showControlHints:

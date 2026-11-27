@@ -400,30 +400,6 @@ class GameAudioEngine {
     osc.stop(now + 0.39);
   }
 
-  public playSonicBoom(): void {
-    const ctx = this.ensureContext();
-    if (!ctx) return;
-    const now = ctx.currentTime;
-    const sub = ctx.createOscillator();
-    const boom = ctx.createOscillator();
-    const gain = ctx.createGain();
-    sub.type = 'sine';
-    sub.frequency.setValueAtTime(120, now);
-    sub.frequency.exponentialRampToValueAtTime(34, now + 0.42);
-    boom.type = 'sawtooth';
-    boom.frequency.setValueAtTime(420, now);
-    boom.frequency.exponentialRampToValueAtTime(85, now + 0.28);
-    gain.gain.setValueAtTime(0.14, now);
-    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.45);
-    sub.connect(gain);
-    boom.connect(gain);
-    gain.connect(ctx.destination);
-    sub.start(now);
-    boom.start(now);
-    sub.stop(now + 0.46);
-    boom.stop(now + 0.46);
-  }
-
   public playSecretUnlock(): void {
     const ctx = this.ensureContext();
     if (!ctx) return;

@@ -103,7 +103,7 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
           </svg>
 
           <p className="text-xs sm:text-sm font-semibold text-slate-200 mb-3.5">
-            {vehicle.name} · {vehicle.ability.name} ·{' '}
+            {vehicle.name} · {vehicle.ability ? vehicle.ability.name : 'Mach 1.3 Aircraft'} ·{' '}
             {track.stageTag ? `${track.stageTag} (${track.name})` : track.name}
           </p>
 
@@ -192,7 +192,7 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
 
       {/* Single Flat Control-Hint Line */}
       <div className="text-xs sm:text-sm font-medium text-slate-300">
-        Gas: D / → · Brake: A / ← · Nitro: N · Ability: E · Jet Takeoff/Fly: F / W / S · Pause: Esc
+        Gas: D / → · Brake: A / ← · Nitro: N · Ability: E · Jet: F Takeoff/Land · W/S Pitch · Q Turn · Pause: Esc
       </div>
     </div>
   );

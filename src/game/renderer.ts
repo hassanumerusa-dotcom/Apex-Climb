@@ -90,16 +90,17 @@ export class GameRenderer {
     const track = sim.trackCfg;
     const focus = followRemote && remoteCar ? remoteCar : v;
 
+    const speed = Math.hypot(focus.vx, focus.vy);
     const baseZoom = Math.max(22, Math.min(48, height / 11.2));
-    const speedZoomFactor = 1 - Math.min(0.18, Math.hypot(focus.vx, focus.vy) * 0.008);
+    const speedZoomFactor = Math.max(0.32, 1 - Math.min(0.68, speed * 0.0016));
     const targetZoom = baseZoom * speedZoomFactor;
-    this.camera.zoom += (targetZoom - this.camera.zoom) * Math.min(1, dt * 4);
+    this.camera.zoom += (targetZoom - this.camera.zoom) * Math.min(1, dt * 4.5);
 
-    const leadX = Math.max(2.6, Math.min(6.2, 3.2 + focus.vx * 0.22));
+    const leadX = Math.max(-10, Math.min(16, 3.2 + focus.vx * 0.085));
     const targetCamX = focus.x + leadX;
-    const targetCamY = focus.y + 0.85;
-    this.camera.x += (targetCamX - this.camera.x) * Math.min(1, dt * 7);
-    this.camera.y += (targetCamY - this.camera.y) * Math.min(1, dt * 6);
+    const targetCamY = focus.y + (sim.isFlying ? 0.5 : 0.85);
+    this.camera.x += (targetCamX - this.camera.x) * Math.min(1, dt * 8);
+    this.camera.y += (targetCamY - this.camera.y) * Math.min(1, dt * 7);
 
     const shakeX = sim.cameraShake > 0 ? (Math.random() - 0.5) * sim.cameraShake * 18 : 0;
     const shakeY = sim.cameraShake > 0 ? (Math.random() - 0.5) * sim.cameraShake * 18 : 0;
@@ -118,7 +119,7 @@ export class GameRenderer {
     ctx.fillStyle = skyGrad;
     ctx.fillRect(0, 0, width, height);
 
-    // 2. Celestial body / stars / clouds
+    // 2. Celestial body / aurora / stars / clouds
     this.drawSkyDetails(ctx, width, height, track, camX, timeSec);
 
     // 3. Parallax Hills & Mountains
@@ -128,7 +129,7 @@ export class GameRenderer {
       height,
       camX * 0.14,
       height * 0.62,
-      height * 0.15,
+      height * (track.terrainStyle === 'extreme_hills' ? 0.22 : 0.15),
       0.0038,
       track.farHillColor
     );
@@ -138,17 +139,24 @@ export class GameRenderer {
       height,
       camX * 0.32,
       height * 0.72,
-      height * 0.11,
+      height * (track.terrainStyle === 'extreme_hills' ? 0.16 : 0.11),
       0.0065,
       track.midHillColor
     );
 
-    const minWorldX = camX - (width * 0.45) / zoom - 2;
-    const maxWorldX = camX + (width * 0.72) / zoom + 2;
+    const minWorldX = camX - (width * 0.48) / zoom - 3;
+    const maxWorldX = camX + (width * 0.74) / zoom + 3;
 
-    if (track.id === 'countryside') {
-      this.drawCountrysideProps(ctx, sim, minWorldX, maxWorldX, worldToScreenX, worldToScreenY, zoom);
-    }
+    this.drawEnvironmentProps(
+      ctx,
+      sim,
+      minWorldX,
+      maxWorldX,
+      worldToScreenX,
+      worldToScreenY,
+      zoom,
+      timeSec
+    );
 
     // 4. Terrain Fill & Top Crust
     this.drawTerrain(ctx, width, height, sim, minWorldX, maxWorldX, worldToScreenX, worldToScreenY);
@@ -183,14 +191,15 @@ export class GameRenderer {
     // 7B. Local Vehicle + Suspension + Clean Oval Driver Face (full 1.0 opacity)
     this.drawVehicle(ctx, sim, worldToScreenX, worldToScreenY, zoom, timeSec);
 
-    // 7C. Screen-space speed streaks during Nitro Boost or Mach Sonic Boom
-    if (sim.isNitroActive || (sim.vehicleCfg.canFly && sim.isAbilityActive)) {
+    // 7C. Screen-space speed streaks during Nitro Boost or Supersonic Mach 1+ flight
+    const jetMach = sim.vehicleCfg.canFly && sim.isFlying && Math.hypot(v.vx, v.vy) >= 240;
+    if (sim.isNitroActive || jetMach) {
       this.drawNitroSpeedStreaks(
         ctx,
         width,
         height,
         timeSec,
-        Math.max(sim.nitroActiveTimer, sim.abilityActiveTimer)
+        jetMach ? 0.85 : sim.nitroActiveTimer
       );
     }
 
@@ -229,35 +238,102 @@ export class GameRenderer {
     ctx.globalAlpha = 1;
   }
 
-  private drawCountrysideProps(
+  private drawEnvironmentProps(
     ctx: CanvasRenderingContext2D,
     sim: GameSimulation,
     minWorldX: number,
     maxWorldX: number,
     worldToScreenX: (x: number) => number,
     worldToScreenY: (y: number) => number,
-    zoom: number
+    zoom: number,
+    timeSec: number
   ): void {
-    const first = Math.floor(minWorldX / 16) * 16;
-    for (let x = first; x <= maxWorldX; x += 16) {
+    const id = sim.trackCfg.id;
+    const spacing = zoom < 18 ? 36 : 18;
+    const first = Math.floor(minWorldX / spacing) * spacing;
+    for (let x = first; x <= maxWorldX; x += spacing) {
       if (x < 6) continue;
       const wx = x + ((Math.abs(x * 13) % 7) - 3);
       const wy = sim.terrain.getHeight(wx);
       const sx = worldToScreenX(wx);
       const sy = worldToScreenY(wy);
 
-      const h = zoom * (1.8 + (Math.abs(x) % 3) * 0.35);
-      ctx.fillStyle = '#5C3A21';
-      ctx.fillRect(sx - zoom * 0.1, sy - h * 0.45, zoom * 0.2, h * 0.48);
-
-      ctx.fillStyle = '#15803D';
-      ctx.beginPath();
-      ctx.arc(sx, sy - h * 0.58, h * 0.34, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.fillStyle = '#22C55E';
-      ctx.beginPath();
-      ctx.arc(sx - h * 0.1, sy - h * 0.68, h * 0.22, 0, Math.PI * 2);
-      ctx.fill();
+      if (id === 'countryside' || id === 'alpine_fjord' || id === 'extreme_hills') {
+        const h = zoom * (1.8 + (Math.abs(x) % 3) * 0.35);
+        ctx.fillStyle = id === 'alpine_fjord' || id === 'extreme_hills' ? '#3F2E21' : '#5C3A21';
+        ctx.fillRect(sx - zoom * 0.1, sy - h * 0.45, zoom * 0.2, h * 0.48);
+        if (id === 'countryside') {
+          ctx.fillStyle = '#15803D';
+          ctx.beginPath();
+          ctx.arc(sx, sy - h * 0.58, h * 0.34, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.fillStyle = '#22C55E';
+          ctx.beginPath();
+          ctx.arc(sx - h * 0.1, sy - h * 0.68, h * 0.22, 0, Math.PI * 2);
+          ctx.fill();
+        } else {
+          // Layered evergreen alpine pines
+          ctx.fillStyle = id === 'extreme_hills' ? '#1E3A2F' : '#0F4C5C';
+          ctx.beginPath();
+          ctx.moveTo(sx, sy - h * 1.05);
+          ctx.lineTo(sx - h * 0.36, sy - h * 0.35);
+          ctx.lineTo(sx + h * 0.36, sy - h * 0.35);
+          ctx.closePath();
+          ctx.fill();
+        }
+      } else if (id === 'desert' || id === 'red_canyon') {
+        // Saguaro cactus or sandstone monolith
+        const h = zoom * (1.4 + (Math.abs(x) % 3) * 0.45);
+        ctx.fillStyle = id === 'red_canyon' ? '#9A3412' : '#15803D';
+        ctx.beginPath();
+        ctx.roundRect(sx - zoom * 0.12, sy - h, zoom * 0.24, h + zoom * 0.1, 4);
+        ctx.fill();
+        if (id === 'desert') {
+          ctx.fillRect(sx - zoom * 0.38, sy - h * 0.68, zoom * 0.28, zoom * 0.14);
+          ctx.fillRect(sx + zoom * 0.1, sy - h * 0.52, zoom * 0.28, zoom * 0.14);
+        }
+      } else if (id === 'neon_highway') {
+        // Futuristic glowing cyan/magenta cyber light pylon
+        const h = zoom * 2.5;
+        ctx.fillStyle = '#0F172A';
+        ctx.fillRect(sx - zoom * 0.08, sy - h, zoom * 0.16, h);
+        ctx.fillStyle = Math.abs(x) % 32 === 0 ? '#F472B6' : '#22D3EE';
+        ctx.fillRect(sx - zoom * 0.18, sy - h, zoom * 0.36, zoom * 0.14);
+      } else if (id === 'volcano_caldera') {
+        // Obsidian crag + pulsing magma vent
+        const h = zoom * 1.4;
+        ctx.fillStyle = '#18181B';
+        ctx.beginPath();
+        ctx.moveTo(sx - zoom * 0.45, sy + zoom * 0.1);
+        ctx.lineTo(sx - zoom * 0.1, sy - h);
+        ctx.lineTo(sx + zoom * 0.45, sy + zoom * 0.1);
+        ctx.closePath();
+        ctx.fill();
+        const glow = 0.55 + 0.45 * Math.sin(timeSec * 4 + x);
+        ctx.fillStyle = `rgba(251, 146, 60, ${glow})`;
+        ctx.beginPath();
+        ctx.arc(sx, sy - zoom * 0.12, zoom * 0.22, 0, Math.PI * 2);
+        ctx.fill();
+      } else if (id === 'jungle_ruins') {
+        // Lush jungle fern / ruined stone totem
+        const h = zoom * 2.2;
+        ctx.fillStyle = '#57534E';
+        ctx.fillRect(sx - zoom * 0.22, sy - h * 0.75, zoom * 0.44, h * 0.8);
+        ctx.fillStyle = '#10B981';
+        ctx.beginPath();
+        ctx.ellipse(sx, sy - h * 0.85, zoom * 0.65, zoom * 0.22, -0.15, 0, Math.PI * 2);
+        ctx.fill();
+      } else if (id === 'aurora_flats') {
+        // Shimmering glacial ice crystal spire
+        const h = zoom * 1.5;
+        ctx.fillStyle = 'rgba(52, 211, 153, 0.35)';
+        ctx.beginPath();
+        ctx.moveTo(sx, sy - h);
+        ctx.lineTo(sx - zoom * 0.26, sy + zoom * 0.05);
+        ctx.lineTo(sx + zoom * 0.26, sy + zoom * 0.05);
+        ctx.closePath();
+        ctx.fill();
+      }
     }
   }
 
@@ -269,6 +345,36 @@ export class GameRenderer {
     camX: number,
     timeSec: number
   ): void {
+    if (track.weatherType === 'aurora') {
+      // Starfield + Animated Aurora Borealis ribbons
+      ctx.fillStyle = '#E2E8F0';
+      for (let i = 0; i < 36; i++) {
+        const sx = (((i * 197 - camX * 2) % width) + width) % width;
+        const sy = (i * 73) % (height * 0.48);
+        ctx.globalAlpha = 0.4 + 0.45 * Math.sin(timeSec * 2 + i);
+        ctx.fillRect(sx, sy, 2, 2);
+      }
+      ctx.globalAlpha = 1;
+      for (let b = 0; b < 3; b++) {
+        const grad = ctx.createLinearGradient(0, height * 0.06, 0, height * 0.48);
+        grad.addColorStop(0, b === 1 ? 'rgba(56, 189, 248, 0)' : 'rgba(52, 211, 153, 0)');
+        grad.addColorStop(0.45, b === 1 ? 'rgba(56, 189, 248, 0.24)' : 'rgba(52, 211, 153, 0.28)');
+        grad.addColorStop(1, 'rgba(16, 185, 129, 0)');
+        ctx.fillStyle = grad;
+        ctx.beginPath();
+        for (let sx = 0; sx <= width; sx += 24) {
+          const wave = Math.sin(sx * 0.012 + timeSec * 1.1 + b * 1.7 - camX * 0.01) * height * 0.06;
+          if (sx === 0) ctx.moveTo(sx, height * (0.14 + b * 0.06) + wave);
+          else ctx.lineTo(sx, height * (0.14 + b * 0.06) + wave);
+        }
+        ctx.lineTo(width, height * 0.5);
+        ctx.lineTo(0, height * 0.5);
+        ctx.closePath();
+        ctx.fill();
+      }
+      return;
+    }
+
     if (track.weatherType === 'stars') {
       ctx.fillStyle = '#F8FAFC';
       for (let i = 0; i < 42; i++) {
@@ -279,16 +385,31 @@ export class GameRenderer {
         ctx.fillRect(sx, sy, i % 3 === 0 ? 2.5 : 1.5, i % 3 === 0 ? 2.5 : 1.5);
       }
       ctx.globalAlpha = 1;
-      const earthX = width * 0.82;
-      const earthY = height * 0.22;
-      ctx.fillStyle = '#2563EB';
-      ctx.beginPath();
-      ctx.arc(earthX, earthY, Math.min(width, height) * 0.085, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.fillStyle = '#22C55E';
-      ctx.beginPath();
-      ctx.arc(earthX - 8, earthY - 4, Math.min(width, height) * 0.035, 0, Math.PI * 2);
-      ctx.fill();
+      if (track.id === 'moon') {
+        const earthX = width * 0.82;
+        const earthY = height * 0.22;
+        ctx.fillStyle = '#2563EB';
+        ctx.beginPath();
+        ctx.arc(earthX, earthY, Math.min(width, height) * 0.085, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = '#22C55E';
+        ctx.beginPath();
+        ctx.arc(earthX - 8, earthY - 4, Math.min(width, height) * 0.035, 0, Math.PI * 2);
+        ctx.fill();
+      } else {
+        // Neon Highway glowing synthwave sun disk
+        const sunX = width * 0.8;
+        const sunY = height * 0.28;
+        const r = Math.min(width, height) * 0.1;
+        const sGrad = ctx.createLinearGradient(0, sunY - r, 0, sunY + r);
+        sGrad.addColorStop(0, '#FDE047');
+        sGrad.addColorStop(0.55, '#F472B6');
+        sGrad.addColorStop(1, '#7C3AED');
+        ctx.fillStyle = sGrad;
+        ctx.beginPath();
+        ctx.arc(sunX, sunY, r, 0, Math.PI * 2);
+        ctx.fill();
+      }
     } else {
       const sunX = width * 0.82;
       const sunY = height * 0.2;
@@ -304,8 +425,14 @@ export class GameRenderer {
       ctx.fill();
       ctx.globalAlpha = 1;
 
-      if (track.id === 'countryside' || track.id === 'arctic') {
-        ctx.fillStyle = 'rgba(255, 255, 255, 0.55)';
+      if (
+        track.id === 'countryside' ||
+        track.id === 'arctic' ||
+        track.id === 'extreme_hills' ||
+        track.id === 'alpine_fjord' ||
+        track.id === 'jungle_ruins'
+      ) {
+        ctx.fillStyle = 'rgba(255, 255, 255, 0.48)';
         for (let i = 0; i < 5; i++) {
           const cx =
             (((i * 310 - camX * 4 + timeSec * 6) % (width + 200) + width + 200) % (width + 200)) -
@@ -358,7 +485,7 @@ export class GameRenderer {
     worldToScreenY: (y: number) => number
   ): void {
     const track = sim.trackCfg;
-    const stepMeters = 0.45;
+    const stepMeters = Math.max(0.45, Math.min(2.4, 14 / Math.max(10, this.camera.zoom)));
     const startX = Math.floor(minWorldX / stepMeters) * stepMeters;
 
     const groundGrad = ctx.createLinearGradient(0, height * 0.45, 0, height);
@@ -644,9 +771,9 @@ export class GameRenderer {
         Boolean(remote.abilityActive),
         Boolean(remote.jetFlying),
         remote.jetYaw ?? 1,
-        remote.sonicWave ?? 0,
-        Boolean(remote.flareActive),
-        false
+        remote.jetThrottle ?? 0.85,
+        remote.gearDeploy ?? (remote.jetFlying ? 0 : 1),
+        Boolean(remote.jetFlying && Math.hypot(remote.vx, remote.vy) >= 280)
       );
 
       ctx.save();
@@ -685,6 +812,8 @@ export class GameRenderer {
     timeSec: number
   ): void {
     const v = sim.v;
+    const machActive =
+      Boolean(sim.vehicleCfg.canFly) && sim.isFlying && Math.hypot(v.vx, v.vy) >= 280;
     this.drawVehicleEntity(
       ctx,
       sim.vehicleCfg,
@@ -705,9 +834,9 @@ export class GameRenderer {
       sim.isAbilityActive,
       sim.isFlying,
       sim.jetYawVisual,
-      sim.sonicWaveRadius,
-      sim.isFlareActive,
-      sim.isVtolMagnetActive
+      sim.jetThrottle,
+      sim.gearDeploy,
+      machActive
     );
   }
 
@@ -749,15 +878,13 @@ export class GameRenderer {
     ctx.lineTo(width * 0.9, floorY);
     ctx.stroke();
 
-    const zoom = Math.min(width / 4.4, height / 2.75);
-    const targetGroundWorldY = 0;
+    const zoom = Math.min(width / 4.6, height / 2.75);
     const vehicleCenterY = cfg.wheelRestY + cfg.wheelRadius - 0.08;
     const screenOriginX = width * 0.5;
     const screenOriginY = floorY - vehicleCenterY * zoom;
 
     const toScreenX = (wx: number) => screenOriginX + wx * zoom;
     const toScreenY = (wy: number) => screenOriginY - (wy - vehicleCenterY) * zoom;
-    void targetGroundWorldY;
 
     this.drawVehicleEntity(
       ctx,
@@ -776,7 +903,12 @@ export class GameRenderer {
       false,
       timeSec,
       false,
-      showAbilityFx
+      showAbilityFx,
+      cfg.canFly ? showAbilityFx : false,
+      1,
+      showAbilityFx ? 1 : 0.4,
+      cfg.canFly && showAbilityFx ? 0 : 1,
+      cfg.canFly ? showAbilityFx : false
     );
   }
 
@@ -823,9 +955,9 @@ export class GameRenderer {
     abilityActive = false,
     jetFlying = false,
     jetYaw = 1,
-    sonicWave = 0,
-    flareActive = false,
-    vtolActive = false
+    jetThrottle = 0.85,
+    gearDeploy = 1,
+    machActive = false
   ): void {
     const cosT = Math.cos(theta);
     const sinT = Math.sin(theta);
@@ -834,31 +966,14 @@ export class GameRenderer {
     const cy = worldToScreenY(y);
 
     if (cfg.visualStyle === 'private_jet') {
-      // Mach Sonic Boom expanding shockwave ring in world space
-      if (sonicWave > 0) {
-        const waveAlpha = Math.max(0, 1 - sonicWave / 14);
-        ctx.save();
-        ctx.strokeStyle = `rgba(56, 189, 248, ${waveAlpha * 0.85})`;
-        ctx.lineWidth = Math.max(2, zoom * 0.14);
-        ctx.beginPath();
-        ctx.arc(cx, cy, sonicWave * zoom, 0, Math.PI * 2);
-        ctx.stroke();
-        ctx.strokeStyle = `rgba(255, 255, 255, ${waveAlpha * 0.65})`;
-        ctx.lineWidth = Math.max(1.5, zoom * 0.06);
-        ctx.beginPath();
-        ctx.arc(cx, cy, Math.max(4, (sonicWave - 0.6) * zoom), 0, Math.PI * 2);
-        ctx.stroke();
-        ctx.restore();
-      }
-
       const yawScale = Math.abs(jetYaw) < 0.08 ? (jetYaw >= 0 ? 0.08 : -0.08) : jetYaw;
       ctx.save();
       ctx.translate(cx, cy);
       ctx.scale(yawScale, 1);
       ctx.rotate(-theta);
 
-      if (vtolActive || abilityActive || flareActive) {
-        this.drawJetEffects(ctx, cfg, zoom, timeSec, jetFlying, vtolActive, flareActive, abilityActive);
+      if (jetFlying || machActive) {
+        this.drawJetEffects(ctx, cfg, zoom, timeSec, jetFlying, jetThrottle, machActive);
       }
 
       this.drawPrivateJetChassis(
@@ -867,13 +982,15 @@ export class GameRenderer {
         zoom,
         timeSec,
         jetFlying,
+        gearDeploy,
+        jetThrottle,
+        machActive,
         rearComp,
         frontComp,
         wheelAngle,
         headBobOffset,
         headTiltOffset,
-        isRemote,
-        abilityActive
+        isRemote
       );
 
       ctx.restore();
@@ -975,6 +1092,7 @@ export class GameRenderer {
     zoom: number,
     timeSec: number
   ): void {
+    if (!cfg.ability) return;
     const w = cfg.chassisWidth * zoom;
     const pulse = 0.8 + 0.2 * Math.sin(timeSec * 12);
     ctx.save();
@@ -1447,6 +1565,9 @@ export class GameRenderer {
         return;
       case 'ufo':
         this.drawUfoChassis(ctx, cfg, w, h, zoom, timeSec);
+        return;
+      case 'crawler':
+        this.drawCrawlerChassis(ctx, cfg, w, h, zoom);
         return;
     }
 
@@ -2388,6 +2509,51 @@ export class GameRenderer {
     }
   }
 
+  private drawCrawlerChassis(
+    ctx: CanvasRenderingContext2D,
+    cfg: VehicleConfig,
+    w: number,
+    h: number,
+    zoom: number
+  ): void {
+    // Lower rock-slider skid rails
+    ctx.fillStyle = cfg.secondaryColor;
+    ctx.fillRect(-w * 0.46, h * 0.06, w * 0.92, h * 0.22);
+
+    // Sculpted 6x6 expedition rock-crawler cab + rear cargo bed
+    ctx.fillStyle = cfg.bodyColor;
+    ctx.strokeStyle = '#0F172A';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(-w * 0.48, h * 0.12);
+    ctx.lineTo(-w * 0.46, -h * 0.26);
+    ctx.lineTo(-w * 0.12, -h * 0.26);
+    ctx.lineTo(-w * 0.06, -h * 0.56);
+    ctx.lineTo(w * 0.2, -h * 0.56);
+    ctx.lineTo(w * 0.32, -h * 0.34);
+    ctx.lineTo(w * 0.49, -h * 0.22);
+    ctx.lineTo(w * 0.5, h * 0.12);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+
+    // Tilted full-size bed spare tire silhouette
+    ctx.fillStyle = '#0F172A';
+    ctx.save();
+    ctx.translate(-w * 0.32, -h * 0.38);
+    ctx.rotate(-0.42);
+    ctx.fillRect(-zoom * 0.36, -zoom * 0.14, zoom * 0.72, zoom * 0.28);
+    ctx.restore();
+
+    // Roof LED floodlight bar & winch bumper
+    ctx.fillStyle = cfg.accentColor;
+    ctx.fillRect(-w * 0.45, -h * 0.1, w * 0.92, zoom * 0.08);
+    ctx.fillStyle = '#FEF08A';
+    ctx.fillRect(w * 0.06, -h * 0.66, zoom * 0.24, zoom * 0.11);
+    ctx.fillStyle = '#E2E8F0';
+    ctx.fillRect(w * 0.47, -h * 0.08, zoom * 0.2, zoom * 0.18);
+  }
+
   private drawSecretVault(
     ctx: CanvasRenderingContext2D,
     sim: GameSimulation,
@@ -2489,53 +2655,40 @@ export class GameRenderer {
     zoom: number,
     timeSec: number,
     jetFlying: boolean,
-    vtolActive: boolean,
-    flareActive: boolean,
-    abilityActive: boolean
+    jetThrottle: number,
+    machActive: boolean
   ): void {
     const w = cfg.chassisWidth * zoom;
-    const pulse = 0.84 + 0.16 * Math.sin(timeSec * 14);
     ctx.save();
 
-    if (vtolActive) {
-      ctx.strokeStyle = `rgba(250, 204, 21, ${0.7 * pulse})`;
-      ctx.lineWidth = Math.max(2.5, zoom * 0.09);
+    if (machActive) {
+      // Automatic physical Prandtl-Glauert Mach 1.0+ condensation vapor cone
+      const coneAlpha = 0.5 + 0.18 * Math.sin(timeSec * 22);
+      ctx.strokeStyle = `rgba(186, 230, 253, ${coneAlpha})`;
+      ctx.lineWidth = Math.max(2, zoom * 0.09);
       ctx.beginPath();
-      ctx.ellipse(0, zoom * 0.45, w * 0.56 * pulse, zoom * 0.28, 0, 0, Math.PI * 2);
+      ctx.moveTo(w * 0.56, 0);
+      ctx.lineTo(-w * 0.18, -zoom * 1.35);
+      ctx.moveTo(w * 0.56, 0);
+      ctx.lineTo(-w * 0.18, zoom * 1.15);
       ctx.stroke();
-    }
 
-    if (flareActive) {
-      for (let i = 0; i < 6; i++) {
-        const ang = (i / 6) * Math.PI * 2 + timeSec * 5;
-        const fx = -w * 0.15 + Math.cos(ang) * zoom * 1.1;
-        const fy = zoom * 0.25 + Math.sin(ang) * zoom * 0.65;
-        ctx.fillStyle = i % 2 === 0 ? '#FDE047' : '#FB7185';
-        ctx.beginPath();
-        ctx.arc(fx, fy, zoom * 0.12, 0, Math.PI * 2);
-        ctx.fill();
-      }
-    }
-
-    if (abilityActive && !vtolActive && !flareActive) {
-      // Mach vapor condensation cone around nose/wings
-      ctx.strokeStyle = 'rgba(186, 230, 253, 0.72)';
-      ctx.lineWidth = Math.max(2, zoom * 0.08);
+      ctx.fillStyle = 'rgba(224, 242, 254, 0.16)';
       ctx.beginPath();
-      ctx.moveTo(w * 0.52, -zoom * 0.04);
-      ctx.lineTo(-w * 0.15, -zoom * 1.15);
-      ctx.moveTo(w * 0.52, -zoom * 0.04);
-      ctx.lineTo(-w * 0.15, zoom * 0.95);
-      ctx.stroke();
+      ctx.moveTo(w * 0.22, 0);
+      ctx.lineTo(-w * 0.2, -zoom * 1.05);
+      ctx.lineTo(-w * 0.2, zoom * 0.9);
+      ctx.closePath();
+      ctx.fill();
     }
 
-    if (jetFlying) {
-      // Subtle swept wingtip aerodynamic contrail ribbons
-      ctx.strokeStyle = 'rgba(224, 242, 254, 0.35)';
-      ctx.lineWidth = Math.max(1.5, zoom * 0.05);
+    if (jetFlying && jetThrottle > 0.15) {
+      // Swept wingtip aerodynamic contrail ribbons
+      ctx.strokeStyle = `rgba(224, 242, 254, ${0.22 + jetThrottle * 0.3})`;
+      ctx.lineWidth = Math.max(1.5, zoom * 0.055);
       ctx.beginPath();
-      ctx.moveTo(-w * 0.25, -zoom * 0.26);
-      ctx.lineTo(-w * 0.95, -zoom * 0.32);
+      ctx.moveTo(-w * 0.28, -zoom * 0.34);
+      ctx.lineTo(-w * 1.15, -zoom * 0.42);
       ctx.stroke();
     }
 
@@ -2548,26 +2701,28 @@ export class GameRenderer {
     zoom: number,
     timeSec: number,
     jetFlying: boolean,
+    gearDeploy: number,
+    jetThrottle: number,
+    machActive: boolean,
     rearComp: number,
     frontComp: number,
     wheelAngle: number,
     headBobOffset: number,
     headTiltOffset: number,
-    isRemote: boolean,
-    abilityActive: boolean
+    isRemote: boolean
   ): void {
     const w = cfg.chassisWidth * zoom;
     const h = cfg.chassisHeight * zoom;
 
-    // 1. Retractable Landing Gear (extends firmly to terrain when driving/landing, tucks cleanly in flight)
-    const gearDeploy = jetFlying ? 0.22 : 1.0;
+    // 1. Retractable Landing Gear (extends firmly on terrain/landing, tucks cleanly into wheel bay)
+    const deploy = Math.max(0, Math.min(1, gearDeploy));
     const drawGearUnit = (lx: number, comp: number) => {
+      if (deploy <= 0.12) return;
       const mountX = lx * zoom;
-      const mountY = zoom * 0.22;
+      const mountY = zoom * 0.2;
       const fullDrop = (cfg.wheelRestY - comp) * zoom;
-      const wheelY = mountY + (fullDrop - mountY) * gearDeploy;
-      if (gearDeploy > 0.3) {
-        // Metallic aviation oleo strut + scissor torque link
+      const wheelY = mountY + (fullDrop - mountY) * deploy;
+      if (deploy > 0.32) {
         ctx.strokeStyle = '#94A3B8';
         ctx.lineWidth = Math.max(3, zoom * 0.11);
         ctx.lineCap = 'round';
@@ -2584,32 +2739,30 @@ export class GameRenderer {
         ctx.lineTo(mountX, wheelY - zoom * 0.06);
         ctx.stroke();
       }
-      // Aviation radial wheel (tucked into belly bay when gearDeploy < 0.35)
-      if (gearDeploy > 0.2) {
-        this.drawWheel(
-          ctx,
-          mountX,
-          wheelY,
-          cfg.wheelRadius * zoom * (jetFlying ? 0.72 : 1.0),
-          wheelAngle,
-          cfg
-        );
-      }
+      this.drawWheel(
+        ctx,
+        mountX,
+        wheelY,
+        cfg.wheelRadius * zoom * (0.65 + deploy * 0.35),
+        wheelAngle,
+        cfg
+      );
     };
 
     drawGearUnit(cfg.rearWheelX, rearComp);
     drawGearUnit(cfg.frontWheelX, frontComp);
 
-    // 2. Twin Rear-Mounted Turbofan Engine Nacelle + Dynamic Afterburner Jet Flame
-    const engX = -w * 0.28;
+    // 2. Twin Rear-Mounted Turbofan Engine Nacelle + Throttle-Scaled Afterburner Shock-Diamonds
+    const engX = -w * 0.29;
     const engY = -h * 0.42;
-    if (jetFlying || abilityActive) {
-      const flicker = 0.85 + 0.3 * Math.sin(timeSec * 42);
-      const flameLen = zoom * (abilityActive ? 1.85 : 1.1) * flicker;
+    if (jetFlying || jetThrottle > 0.25) {
+      const throttleScale = jetFlying ? Math.max(0.25, jetThrottle) : Math.max(0, (jetThrottle - 0.25) * 0.5);
+      const flicker = 0.88 + 0.24 * Math.sin(timeSec * 46);
+      const flameLen = zoom * (0.65 + throttleScale * 1.9) * flicker;
       const fGrad = ctx.createLinearGradient(engX - w * 0.14, engY, engX - w * 0.14 - flameLen, engY);
       fGrad.addColorStop(0, '#FFFFFF');
-      fGrad.addColorStop(0.28, abilityActive ? '#38BDF8' : '#FACC15');
-      fGrad.addColorStop(0.7, abilityActive ? '#0EA5E9' : '#F97316');
+      fGrad.addColorStop(0.28, machActive ? '#38BDF8' : '#FACC15');
+      fGrad.addColorStop(0.72, machActive ? '#0284C7' : '#F97316');
       fGrad.addColorStop(1, 'rgba(249, 115, 22, 0)');
       ctx.fillStyle = fGrad;
       ctx.beginPath();
@@ -2620,35 +2773,34 @@ export class GameRenderer {
       ctx.fill();
     }
 
-    // 3. Tall Swept Vertical Stabilizer & T-Tail Horizontal Plane
+    // 3. Sleek Swept Vertical Stabilizer & T-Tail Horizontal Plane
     ctx.fillStyle = '#0F172A';
     ctx.strokeStyle = '#334155';
     ctx.lineWidth = 1.6;
     ctx.beginPath();
-    ctx.moveTo(-w * 0.28, -h * 0.28);
-    ctx.lineTo(-w * 0.48, -h * 1.52);
-    ctx.lineTo(-w * 0.54, -h * 1.52);
-    ctx.lineTo(-w * 0.45, -h * 0.26);
+    ctx.moveTo(-w * 0.28, -h * 0.26);
+    ctx.lineTo(-w * 0.49, -h * 1.56);
+    ctx.lineTo(-w * 0.56, -h * 1.56);
+    ctx.lineTo(-w * 0.45, -h * 0.24);
     ctx.closePath();
     ctx.fill();
     ctx.stroke();
 
-    // Gold Sovereign diagonal fin stripe + T-tail horizontal stabilizer cap
     ctx.fillStyle = cfg.accentColor;
     ctx.beginPath();
-    ctx.moveTo(-w * 0.34, -h * 0.48);
-    ctx.lineTo(-w * 0.46, -h * 1.44);
-    ctx.lineTo(-w * 0.5, -h * 1.44);
-    ctx.lineTo(-w * 0.4, -h * 0.48);
+    ctx.moveTo(-w * 0.34, -h * 0.46);
+    ctx.lineTo(-w * 0.47, -h * 1.48);
+    ctx.lineTo(-w * 0.51, -h * 1.48);
+    ctx.lineTo(-w * 0.4, -h * 0.46);
     ctx.closePath();
     ctx.fill();
 
     ctx.fillStyle = '#F8FAFC';
     ctx.beginPath();
-    ctx.roundRect(-w * 0.56, -h * 1.58, w * 0.2, zoom * 0.11, 3);
+    ctx.roundRect(-w * 0.58, -h * 1.62, w * 0.22, zoom * 0.11, 3);
     ctx.fill();
 
-    // 4. Pressurized Pearl-White Luxury Jet Fuselage & Radome Nose
+    // 4. Supersonic Pressurized Pearl-White Fuselage & Needle Radome Nose
     const bodyGrad = ctx.createLinearGradient(0, -h * 0.55, 0, h * 0.35);
     bodyGrad.addColorStop(0, '#FFFFFF');
     bodyGrad.addColorStop(0.58, '#F1F5F9');
@@ -2657,14 +2809,14 @@ export class GameRenderer {
     ctx.strokeStyle = '#0F172A';
     ctx.lineWidth = 2;
     ctx.beginPath();
-    ctx.moveTo(-w * 0.46, -h * 0.12); // Tail cone
-    ctx.lineTo(-w * 0.26, -h * 0.48); // Aft upper deck
-    ctx.lineTo(w * 0.16, -h * 0.48); // Cabin ceiling
-    ctx.quadraticCurveTo(w * 0.32, -h * 0.44, w * 0.41, -h * 0.22); // Cockpit brow
-    ctx.quadraticCurveTo(w * 0.56, -h * 0.04, w * 0.55, h * 0.12); // Sleek aerodynamic radome nose
-    ctx.quadraticCurveTo(w * 0.45, h * 0.28, w * 0.25, h * 0.3); // Lower chin
-    ctx.lineTo(-w * 0.24, h * 0.28); // Flat belly pan
-    ctx.lineTo(-w * 0.48, h * 0.02); // Tail upsweep
+    ctx.moveTo(-w * 0.47, -h * 0.12);
+    ctx.lineTo(-w * 0.26, -h * 0.48);
+    ctx.lineTo(w * 0.16, -h * 0.48);
+    ctx.quadraticCurveTo(w * 0.34, -h * 0.44, w * 0.43, -h * 0.2);
+    ctx.quadraticCurveTo(w * 0.6, -h * 0.02, w * 0.58, h * 0.12);
+    ctx.quadraticCurveTo(w * 0.47, h * 0.28, w * 0.26, h * 0.29);
+    ctx.lineTo(-w * 0.24, h * 0.28);
+    ctx.lineTo(-w * 0.48, h * 0.02);
     ctx.closePath();
     ctx.fill();
     ctx.stroke();
@@ -2672,15 +2824,15 @@ export class GameRenderer {
     // Deep Navy + Metallic Gold Signature Cheatline along Fuselage
     ctx.fillStyle = '#0F172A';
     ctx.beginPath();
-    ctx.moveTo(-w * 0.42, -h * 0.04);
-    ctx.lineTo(w * 0.43, h * 0.02);
-    ctx.lineTo(w * 0.41, h * 0.12);
-    ctx.lineTo(-w * 0.41, h * 0.06);
+    ctx.moveTo(-w * 0.43, -h * 0.04);
+    ctx.lineTo(w * 0.46, h * 0.02);
+    ctx.lineTo(w * 0.44, h * 0.12);
+    ctx.lineTo(-w * 0.42, h * 0.06);
     ctx.closePath();
     ctx.fill();
 
     ctx.fillStyle = cfg.accentColor;
-    ctx.fillRect(-w * 0.36, -h * 0.07, w * 0.72, zoom * 0.055);
+    ctx.fillRect(-w * 0.36, -h * 0.07, w * 0.74, zoom * 0.055);
 
     // 5. Cockpit Pilot Head visible inside Wraparound Canopy Window
     const drvX = cfg.driverOffsetX * zoom;
@@ -2688,8 +2840,8 @@ export class GameRenderer {
     ctx.save();
     ctx.beginPath();
     ctx.moveTo(w * 0.18, -h * 0.4);
-    ctx.lineTo(w * 0.37, -h * 0.26);
-    ctx.lineTo(w * 0.39, -h * 0.06);
+    ctx.lineTo(w * 0.39, -h * 0.24);
+    ctx.lineTo(w * 0.41, -h * 0.05);
     ctx.lineTo(w * 0.16, -h * 0.08);
     ctx.closePath();
     ctx.fillStyle = '#0B1324';
@@ -2707,13 +2859,12 @@ export class GameRenderer {
     );
     ctx.restore();
 
-    // Cockpit window metallic frame + specular glint
     ctx.strokeStyle = '#94A3B8';
     ctx.lineWidth = Math.max(1.5, zoom * 0.05);
     ctx.beginPath();
     ctx.moveTo(w * 0.18, -h * 0.4);
-    ctx.lineTo(w * 0.37, -h * 0.26);
-    ctx.lineTo(w * 0.39, -h * 0.06);
+    ctx.lineTo(w * 0.39, -h * 0.24);
+    ctx.lineTo(w * 0.41, -h * 0.05);
     ctx.lineTo(w * 0.16, -h * 0.08);
     ctx.closePath();
     ctx.stroke();
@@ -2734,7 +2885,7 @@ export class GameRenderer {
       ctx.globalAlpha = 1;
     }
 
-    // 7. Rear Titanium Turbofan Engine Pod (foreground side)
+    // 7. Rear Titanium Turbofan Engine Pod
     ctx.fillStyle = '#1E293B';
     ctx.strokeStyle = '#94A3B8';
     ctx.lineWidth = 1.8;
@@ -2751,22 +2902,21 @@ export class GameRenderer {
     ctx.lineWidth = 1.8;
     ctx.beginPath();
     ctx.moveTo(-w * 0.12, h * 0.08);
-    ctx.lineTo(-w * 0.28, -h * 0.22); // Swept tip trailing edge
-    ctx.lineTo(-w * 0.34, -h * 0.52); // Upturned winglet peak
+    ctx.lineTo(-w * 0.28, -h * 0.22);
+    ctx.lineTo(-w * 0.35, -h * 0.56);
     ctx.lineTo(-w * 0.24, -h * 0.18);
-    ctx.lineTo(w * 0.08, h * 0.14); // Wing root leading edge
+    ctx.lineTo(w * 0.09, h * 0.14);
     ctx.closePath();
     ctx.fill();
     ctx.stroke();
 
     ctx.fillStyle = cfg.accentColor;
-    ctx.fillRect(-w * 0.33, -h * 0.5, zoom * 0.14, zoom * 0.12);
+    ctx.fillRect(-w * 0.34, -h * 0.53, zoom * 0.14, zoom * 0.12);
 
-    // Pulsing Wingtip Strobe Beacon
     const strobeOn = Math.sin(timeSec * 9) > 0.3;
     ctx.fillStyle = strobeOn ? '#22C55E' : '#86EFAC';
     ctx.beginPath();
-    ctx.arc(-w * 0.31, -h * 0.53, zoom * (strobeOn ? 0.09 : 0.055), 0, Math.PI * 2);
+    ctx.arc(-w * 0.32, -h * 0.57, zoom * (strobeOn ? 0.09 : 0.055), 0, Math.PI * 2);
     ctx.fill();
   }
 }

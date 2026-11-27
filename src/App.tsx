@@ -86,8 +86,9 @@ export default function App() {
       : save.coins >= NITRO_BOOST_COST
         ? 'ready'
         : 'no_coins',
-    abilityName: initialVehicle.ability.name,
-    abilityType: initialVehicle.ability.type,
+    hasAbility: Boolean(initialVehicle.ability),
+    abilityName: initialVehicle.ability?.name ?? '',
+    abilityType: initialVehicle.ability?.type ?? null,
     abilityActiveRatio: 0,
     abilityCooldownRatio: 1,
     abilityReady: true,
@@ -95,13 +96,10 @@ export default function App() {
     isFlying: false,
     jetHeading: 1,
     altitudeMeters: 0,
-    extraAbilities: (initialVehicle.extraAbilities || []).map((ab) => ({
-      name: ab.name,
-      type: ab.type,
-      activeRatio: 0,
-      cooldownRatio: 1,
-      ready: true,
-    })),
+    jetThrottle: 0.85,
+    jetPitchDeg: 0,
+    machNumber: 0,
+    gearDown: true,
   });
 
   // Multiplayer state
@@ -144,8 +142,9 @@ export default function App() {
   const actionRef = useRef<GameActionCallbacks>({
     triggerNitro: () => {},
     triggerAbility: () => {},
-    triggerExtraAbility: () => {},
     toggleFlight: () => {},
+    turnJet: () => {},
+    setJetThrottle: () => {},
   });
   const screenRef = useRef<GameScreen>(screen);
   screenRef.current = screen;
@@ -466,15 +465,10 @@ export default function App() {
           e.preventDefault();
           actionRef.current.triggerAbility();
         }
-      } else if (e.key === '1' || e.key === 'q' || e.key === 'Q') {
-        if (!e.repeat && screenRef.current === 'PLAYING') {
+      } else if (e.key === 'q' || e.key === 'Q') {
+        if (!e.repeat && screenRef.current === 'PLAYING' && isJetEquipped()) {
           e.preventDefault();
-          actionRef.current.triggerExtraAbility(0);
-        }
-      } else if (e.key === '2' || e.key === 'r' || e.key === 'R') {
-        if (!e.repeat && screenRef.current === 'PLAYING') {
-          e.preventDefault();
-          actionRef.current.triggerExtraAbility(1);
+          actionRef.current.turnJet();
         }
       } else if (e.key === 'Escape' || e.key === 'p' || e.key === 'P') {
         if (screenRef.current === 'PLAYING') {
@@ -631,6 +625,11 @@ export default function App() {
   const selectTrack = (id: TrackId) => {
     gameAudio.playClick();
     setSave((prev) => ({...prev, selectedTrack: id}));
+  };
+
+  const playTrackAndStart = (id: TrackId) => {
+    setSave((prev) => ({...prev, selectedTrack: id}));
+    startRace();
   };
 
   const unlockTrack = (id: TrackId) => {
@@ -835,6 +834,7 @@ export default function App() {
           save={save}
           onSelectTrack={selectTrack}
           onUnlockTrack={unlockTrack}
+          onPlayTrack={playTrackAndStart}
           onBack={() => {
             gameAudio.playClick();
             setScreen('TITLE_MENU');
@@ -894,8 +894,9 @@ export default function App() {
           onToggleMusic={toggleMusic}
           onTriggerNitro={() => actionRef.current.triggerNitro()}
           onTriggerAbility={() => actionRef.current.triggerAbility()}
-          onTriggerExtraAbility={(idx) => actionRef.current.triggerExtraAbility(idx)}
           onToggleFlight={() => actionRef.current.toggleFlight()}
+          onTurnJet={() => actionRef.current.turnJet()}
+          onSetJetThrottle={(val) => actionRef.current.setJetThrottle(val)}
         />
       )}
 

@@ -18,8 +18,9 @@ import {
 export interface GameActionCallbacks {
   triggerNitro: () => void;
   triggerAbility: () => void;
-  triggerExtraAbility: (index: number) => void;
   toggleFlight: () => void;
+  turnJet: () => void;
+  setJetThrottle: (value: number) => void;
 }
 
 interface GameCanvasProps {
@@ -135,20 +136,6 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
           hudUpdateRef.current(sim.getHudSnapshot(totalCoinsRef.current + sim.runCoins));
         }
       },
-      triggerExtraAbility: (index: number) => {
-        const sim = simRef.current;
-        if (
-          !sim ||
-          countdownActiveRef.current ||
-          pausedExternalRef.current ||
-          screenRef.current !== 'PLAYING'
-        ) {
-          return;
-        }
-        if (sim.triggerExtraAbility(index)) {
-          hudUpdateRef.current(sim.getHudSnapshot(totalCoinsRef.current + sim.runCoins));
-        }
-      },
       toggleFlight: () => {
         const sim = simRef.current;
         if (
@@ -162,6 +149,33 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
         if (sim.toggleFlight()) {
           hudUpdateRef.current(sim.getHudSnapshot(totalCoinsRef.current + sim.runCoins));
         }
+      },
+      turnJet: () => {
+        const sim = simRef.current;
+        if (
+          !sim ||
+          countdownActiveRef.current ||
+          pausedExternalRef.current ||
+          screenRef.current !== 'PLAYING'
+        ) {
+          return;
+        }
+        if (sim.turnJet()) {
+          hudUpdateRef.current(sim.getHudSnapshot(totalCoinsRef.current + sim.runCoins));
+        }
+      },
+      setJetThrottle: (value: number) => {
+        const sim = simRef.current;
+        if (
+          !sim ||
+          countdownActiveRef.current ||
+          pausedExternalRef.current ||
+          screenRef.current !== 'PLAYING'
+        ) {
+          return;
+        }
+        sim.setJetThrottle(value);
+        hudUpdateRef.current(sim.getHudSnapshot(totalCoinsRef.current + sim.runCoins));
       },
     };
   }, [actionRef]);
@@ -240,8 +254,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
     let lastSentNitro = false;
     let lastSentAbility = false;
     let lastSentJetFlying = false;
-    let lastSentSonicWave = 0;
-    let lastSentFlareActive = false;
+    let lastSentJetThrottle = 0.85;
     let totalTime = 0;
     const fixedDt = 1 / 60;
 
@@ -270,8 +283,8 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
         abilityActive: sim.isAbilityActive,
         jetFlying: sim.isFlying,
         jetYaw: Number(sim.jetYawVisual.toFixed(3)),
-        sonicWave: Number(sim.sonicWaveRadius.toFixed(2)),
-        flareActive: sim.isFlareActive,
+        jetThrottle: Number(sim.jetThrottle.toFixed(2)),
+        gearDeploy: Number(sim.gearDeploy.toFixed(2)),
       });
     };
 
@@ -324,16 +337,14 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
             const curNitro = sim.isNitroActive;
             const curAbility = sim.isAbilityActive;
             const curJetFlying = sim.isFlying;
-            const curSonicWave = sim.sonicWaveRadius;
-            const curFlareActive = sim.isFlareActive;
+            const curJetThrottle = Number(sim.jetThrottle.toFixed(2));
             const inputChanged =
               curGas !== lastSentGas ||
               curBrake !== lastSentBrake ||
               curNitro !== lastSentNitro ||
               curAbility !== lastSentAbility ||
               curJetFlying !== lastSentJetFlying ||
-              (curSonicWave > 0 && lastSentSonicWave === 0) ||
-              curFlareActive !== lastSentFlareActive;
+              Math.abs(curJetThrottle - lastSentJetThrottle) >= 0.08;
             if (inputChanged || netTimer >= 0.033) {
               netTimer = 0;
               lastSentGas = curGas;
@@ -341,8 +352,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
               lastSentNitro = curNitro;
               lastSentAbility = curAbility;
               lastSentJetFlying = curJetFlying;
-              lastSentSonicWave = curSonicWave;
-              lastSentFlareActive = curFlareActive;
+              lastSentJetThrottle = curJetThrottle;
               emitSnapshotNow(sim, curGas, curBrake);
             }
           }

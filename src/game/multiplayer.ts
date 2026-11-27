@@ -184,8 +184,8 @@ export class RemoteCarTracker {
   private jetFlying = false;
   private targetJetYaw = 1;
   private curJetYaw = 1;
-  private sonicWave = 0;
-  private flareActive = false;
+  private jetThrottle = 0.85;
+  private gearDeploy = 1;
 
   private curX = 2;
   private curY = 0.5;
@@ -224,8 +224,8 @@ export class RemoteCarTracker {
     this.jetFlying = false;
     this.targetJetYaw = 1;
     this.curJetYaw = 1;
-    this.sonicWave = 0;
-    this.flareActive = false;
+    this.jetThrottle = 0.85;
+    this.gearDeploy = 1;
 
     this.curX = 2;
     this.curY = startY;
@@ -274,8 +274,8 @@ export class RemoteCarTracker {
     this.abilityActive = Boolean(pkt.abilityActive);
     this.jetFlying = Boolean(pkt.jetFlying);
     this.targetJetYaw = typeof pkt.jetYaw === 'number' ? pkt.jetYaw : 1;
-    this.sonicWave = typeof pkt.sonicWave === 'number' ? pkt.sonicWave : 0;
-    this.flareActive = Boolean(pkt.flareActive);
+    this.jetThrottle = typeof pkt.jetThrottle === 'number' ? pkt.jetThrottle : 0.85;
+    this.gearDeploy = typeof pkt.gearDeploy === 'number' ? pkt.gearDeploy : (pkt.jetFlying ? 0 : 1);
     this.dist = Math.max(this.dist, pkt.dist);
     if (pkt.crashed) {
       this.crashed = true;
@@ -345,8 +345,8 @@ export class RemoteCarTracker {
       abilityActive: this.abilityActive,
       jetFlying: this.jetFlying,
       jetYaw: this.curJetYaw,
-      sonicWave: this.sonicWave,
-      flareActive: this.flareActive,
+      jetThrottle: this.jetThrottle,
+      gearDeploy: this.gearDeploy,
     };
   }
 }

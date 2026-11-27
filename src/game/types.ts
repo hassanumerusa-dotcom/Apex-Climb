@@ -15,6 +15,7 @@ export type VehicleId =
   | 'snow_cat'
   | 'drift_silvia'
   | 'monster'
+  | 'summit_crawler'
   | 'muscle_v8'
   | 'monster_bison'
   | 'buggy'
@@ -53,15 +54,13 @@ export type SpecialAbilityType =
   | 'SHOCK_SLAM'
   | 'COIN_MAGNET'
   | 'HOVER_CUSHION'
-  | 'TIME_FLOAT'
-  | 'SONIC_BOOM'
-  | 'VTOL_MAGNET'
-  | 'FLARE_BARRAGE';
+  | 'TIME_FLOAT';
 
 export type VehicleVisualStyle =
   | 'hatch'
   | 'moto'
   | 'snowcat'
+  | 'crawler'
   | 'monster'
   | 'monster_6x6'
   | 'monster_shark'
@@ -90,7 +89,32 @@ export interface VehicleAbilityConfig {
   durationSec: number;
 }
 
-export type TrackId = 'countryside' | 'desert' | 'arctic' | 'moon';
+export type TrackId =
+  | 'countryside'
+  | 'desert'
+  | 'arctic'
+  | 'moon'
+  | 'extreme_hills'
+  | 'volcano_caldera'
+  | 'neon_highway'
+  | 'red_canyon'
+  | 'jungle_ruins'
+  | 'alpine_fjord'
+  | 'aurora_flats';
+
+export type TerrainStyle =
+  | 'rolling'
+  | 'dunes'
+  | 'glacier'
+  | 'crater'
+  | 'extreme_hills'
+  | 'caldera'
+  | 'highway'
+  | 'canyon'
+  | 'jungle'
+  | 'fjord'
+  | 'aurora';
+
 export type UpgradeKey = 'engine' | 'suspension' | 'tires' | 'fuel';
 
 export interface UpgradeLevels {
@@ -123,8 +147,7 @@ export interface VehicleConfig {
   rollCageColor: string;
   caliperColor: string;
   stats: VehicleStatsPreview;
-  ability: VehicleAbilityConfig;
-  extraAbilities?: VehicleAbilityConfig[];
+  ability?: VehicleAbilityConfig;
   // Physics dimensions in meters
   chassisWidth: number;
   chassisHeight: number;
@@ -151,8 +174,9 @@ export interface VehicleConfig {
 
 export interface TrackConfig {
   id: TrackId;
-  stageNumber?: 1 | 2;
+  stageNumber?: number;
   stageTag?: string;
+  terrainStyle: TerrainStyle;
   name: string;
   subtitle: string;
   unlockCost: number;
@@ -171,7 +195,7 @@ export interface TrackConfig {
   surfaceStrokeColor: string;
   surfaceTrimColor: string;
   particleColor: string;
-  weatherType: 'none' | 'dust' | 'snow' | 'stars';
+  weatherType: 'none' | 'dust' | 'snow' | 'stars' | 'ash' | 'aurora' | 'rain';
 }
 
 export interface SaveData {
@@ -187,14 +211,6 @@ export interface SaveData {
   musicEnabled: boolean;
   showControlHints: boolean;
   playerName: string;
-}
-
-export interface HudExtraAbilityState {
-  name: string;
-  type: SpecialAbilityType;
-  activeRatio: number;
-  cooldownRatio: number;
-  ready: boolean;
 }
 
 export interface HudSnapshot {
@@ -228,18 +244,22 @@ export interface HudSnapshot {
     | 'max_used'
     | 'no_coins'
     | 'no_nitro';
-  // Vehicle Special Ability HUD state
+  // Vehicle Special Ability HUD state (not present on Private Jet)
+  hasAbility: boolean;
   abilityName: string;
-  abilityType: SpecialAbilityType;
+  abilityType: SpecialAbilityType | null;
   abilityActiveRatio: number;
   abilityCooldownRatio: number;
   abilityReady: boolean;
-  // Private Jet Flight & Additional Signature Abilities
+  // Private Jet Aircraft Cockpit Telemetry
   canFly: boolean;
   isFlying: boolean;
   jetHeading: 1 | -1;
   altitudeMeters: number;
-  extraAbilities: HudExtraAbilityState[];
+  jetThrottle: number; // 0..1
+  jetPitchDeg: number; // -40..+40
+  machNumber: number;
+  gearDown: boolean;
 }
 
 export interface GameOverSummary {
@@ -258,6 +278,7 @@ export interface InputState {
   brake: boolean;
   ascend?: boolean;
   descend?: boolean;
+  throttleTarget?: number | null;
 }
 
 export type MultiplayerTransportMode = 'lan' | 'ws' | 'bt';
@@ -302,8 +323,8 @@ export interface MultiplayerStatePacket {
   abilityActive?: boolean;
   jetFlying?: boolean;
   jetYaw?: number;
-  sonicWave?: number;
-  flareActive?: boolean;
+  jetThrottle?: number;
+  gearDeploy?: number;
 }
 
 export interface RemoteCarRenderState {
@@ -327,8 +348,8 @@ export interface RemoteCarRenderState {
   abilityActive?: boolean;
   jetFlying?: boolean;
   jetYaw?: number;
-  sonicWave?: number;
-  flareActive?: boolean;
+  jetThrottle?: number;
+  gearDeploy?: number;
 }
 
 export interface DiscoveredHost {

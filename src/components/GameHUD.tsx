@@ -11,6 +11,7 @@ import {
   Plane,
   PlaneLanding,
   PlaneTakeoff,
+  RotateCw,
   Volume2,
   VolumeX,
   Wifi,
@@ -43,8 +44,9 @@ interface GameHUDProps {
   onToggleMusic: () => void;
   onTriggerNitro: () => void;
   onTriggerAbility: () => void;
-  onTriggerExtraAbility: (index: number) => void;
   onToggleFlight: () => void;
+  onTurnJet: () => void;
+  onSetJetThrottle: (value: number) => void;
 }
 
 export const GameHUD: React.FC<GameHUDProps> = ({
@@ -59,8 +61,9 @@ export const GameHUD: React.FC<GameHUDProps> = ({
   onToggleMusic,
   onTriggerNitro,
   onTriggerAbility,
-  onTriggerExtraAbility,
   onToggleFlight,
+  onTurnJet,
+  onSetJetThrottle,
 }) => {
   const brakePointers = useRef<Set<number>>(new Set());
   const gasPointers = useRef<Set<number>>(new Set());
@@ -225,10 +228,11 @@ export const GameHUD: React.FC<GameHUDProps> = ({
               <Plane className={`w-4 h-4 shrink-0 ${hud.isFlying ? 'text-sky-400' : 'text-amber-300'}`} />
               <div>
                 <div className="text-[10px] font-semibold text-slate-300 leading-none whitespace-nowrap">
-                  {hud.isFlying ? 'AIRBORNE' : 'TAXIING'} · {hud.jetHeading === 1 ? 'FLYING →' : 'FLYING ←'}
+                  {hud.isFlying ? 'AIRBORNE' : 'TAXIING'} · {hud.jetHeading === 1 ? 'EAST →' : 'WEST ←'} ·{' '}
+                  {hud.gearDown ? 'GEAR DN' : 'GEAR UP'}
                 </div>
                 <div className="text-xs font-black text-sky-300 tabular-nums whitespace-nowrap mt-0.5">
-                  ALT {hud.altitudeMeters}m · {hud.speedKmh} km/h
+                  MACH {hud.machNumber.toFixed(2)} · ALT {hud.altitudeMeters}m · {hud.speedKmh} km/h
                 </div>
               </div>
             </div>
@@ -395,137 +399,124 @@ export const GameHUD: React.FC<GameHUDProps> = ({
             className="pointer-events-auto w-20 h-20 sm:w-26 sm:h-26 rounded-2xl bg-gradient-to-b from-rose-600 to-rose-800 border-2 border-rose-300/70 shadow-2xl flex flex-col items-center justify-center text-white select-none shrink-0 active:brightness-110"
           >
             <div className="w-9 sm:w-12 h-2 rounded-full bg-rose-200/40 mb-1.5" />
-            <span className="text-xs sm:text-base font-black tracking-wide">
-              {hud.canFly && hud.isFlying ? 'FLY ←' : 'BRAKE'}
+            <span className="text-[11px] sm:text-sm font-black tracking-wide whitespace-nowrap">
+              {hud.canFly && hud.isFlying ? 'AIRBRAKE' : 'BRAKE'}
             </span>
             {showControlHints && (
               <span className="text-[10px] sm:text-[11px] font-semibold text-rose-100/80">A / ←</span>
             )}
           </button>
 
-          {/* Center Cluster: Abilities + Telemetry / Flight Controls + Nitro (for cars) */}
-          <div className="pointer-events-auto flex flex-wrap items-end justify-center gap-1.5 sm:gap-2.5 max-w-full">
-            {/* PRIMARY SPECIAL ABILITY */}
-            <button
-              type="button"
-              onClick={onTriggerAbility}
-              disabled={!hud.abilityReady && hud.abilityActiveRatio <= 0}
-              className={`min-w-[96px] sm:min-w-[126px] h-16 sm:h-20 px-2.5 sm:px-3 rounded-2xl border-2 flex flex-col justify-between py-2 text-left transition-transform active:scale-95 shadow-xl select-none ${
-                hud.abilityActiveRatio > 0
-                  ? 'bg-emerald-500/90 border-emerald-200 text-slate-950'
-                  : hud.abilityReady
-                    ? 'bg-slate-900/90 border-emerald-400/70 text-white hover:bg-slate-800'
-                    : 'bg-slate-950/85 border-white/15 text-slate-400'
-              }`}
-            >
-              <div className="flex items-center justify-between gap-1.5 w-full">
-                <span className="inline-flex items-center gap-1 text-[10px] sm:text-[11px] font-black uppercase tracking-wide truncate">
-                  <Zap
-                    className={`w-3.5 h-3.5 shrink-0 ${
-                      hud.abilityActiveRatio > 0
-                        ? 'text-slate-950'
-                        : hud.abilityReady
-                          ? 'text-emerald-400'
-                          : 'text-slate-500'
-                    }`}
-                  />
-                  <span className="truncate">{hud.abilityName}</span>
-                </span>
-                {showControlHints && <span className="hidden sm:inline text-[9px] font-bold opacity-75">E</span>}
-              </div>
-
-              <div className="w-full">
-                <div className="text-[10px] font-extrabold leading-none mb-1 tabular-nums">
-                  {hud.abilityActiveRatio > 0
-                    ? 'ACTIVE'
+          {/* Center Cluster: Abilities OR Real Aircraft Cockpit Controls + Telemetry + Nitro (for cars) */}
+          <div className="pointer-events-auto flex flex-wrap items-end justify-center gap-1.5 sm:gap-2 max-w-full">
+            {/* PRIMARY SPECIAL ABILITY (Cars only) */}
+            {hud.hasAbility && hud.abilityType && (
+              <button
+                type="button"
+                onClick={onTriggerAbility}
+                disabled={!hud.abilityReady && hud.abilityActiveRatio <= 0}
+                className={`min-w-[96px] sm:min-w-[126px] h-16 sm:h-20 px-2.5 sm:px-3 rounded-2xl border-2 flex flex-col justify-between py-2 text-left transition-transform active:scale-95 shadow-xl select-none ${
+                  hud.abilityActiveRatio > 0
+                    ? 'bg-emerald-500/90 border-emerald-200 text-slate-950'
                     : hud.abilityReady
-                      ? 'READY'
-                      : `CD ${Math.round(hud.abilityCooldownRatio * 100)}%`}
+                      ? 'bg-slate-900/90 border-emerald-400/70 text-white hover:bg-slate-800'
+                      : 'bg-slate-950/85 border-white/15 text-slate-400'
+                }`}
+              >
+                <div className="flex items-center justify-between gap-1.5 w-full">
+                  <span className="inline-flex items-center gap-1 text-[10px] sm:text-[11px] font-black uppercase tracking-wide truncate">
+                    <Zap
+                      className={`w-3.5 h-3.5 shrink-0 ${
+                        hud.abilityActiveRatio > 0
+                          ? 'text-slate-950'
+                          : hud.abilityReady
+                            ? 'text-emerald-400'
+                            : 'text-slate-500'
+                      }`}
+                    />
+                    <span className="truncate">{hud.abilityName}</span>
+                  </span>
+                  {showControlHints && <span className="hidden sm:inline text-[9px] font-bold opacity-75">E</span>}
                 </div>
-                <div className="w-full h-1.5 rounded-sm bg-black/40 overflow-hidden">
-                  <div
-                    className={`h-full transition-all duration-75 ${
-                      hud.abilityActiveRatio > 0
-                        ? 'bg-white'
-                        : hud.abilityReady
-                          ? 'bg-emerald-400'
-                          : 'bg-amber-400'
-                    }`}
-                    style={{
-                      width: `${Math.round(
-                        (hud.abilityActiveRatio > 0
-                          ? hud.abilityActiveRatio
-                          : hud.abilityCooldownRatio) * 100
-                      )}%`,
-                    }}
-                  />
+
+                <div className="w-full">
+                  <div className="text-[10px] font-extrabold leading-none mb-1 tabular-nums">
+                    {hud.abilityActiveRatio > 0
+                      ? 'ACTIVE'
+                      : hud.abilityReady
+                        ? 'READY'
+                        : `CD ${Math.round(hud.abilityCooldownRatio * 100)}%`}
+                  </div>
+                  <div className="w-full h-1.5 rounded-sm bg-black/40 overflow-hidden">
+                    <div
+                      className={`h-full transition-all duration-75 ${
+                        hud.abilityActiveRatio > 0
+                          ? 'bg-white'
+                          : hud.abilityReady
+                            ? 'bg-emerald-400'
+                            : 'bg-amber-400'
+                      }`}
+                      style={{
+                        width: `${Math.round(
+                          (hud.abilityActiveRatio > 0
+                            ? hud.abilityActiveRatio
+                            : hud.abilityCooldownRatio) * 100
+                        )}%`,
+                      }}
+                    />
+                  </div>
                 </div>
-              </div>
-            </button>
+              </button>
+            )}
 
-            {/* EXTRA JET ABILITIES */}
-            {hud.canFly &&
-              hud.extraAbilities.map((ab, idx) => {
-                const keyLabel = idx === 0 ? 'Q' : 'R';
-                return (
-                  <button
-                    key={ab.type}
-                    type="button"
-                    onClick={() => onTriggerExtraAbility(idx)}
-                    disabled={!ab.ready && ab.activeRatio <= 0}
-                    className={`min-w-[92px] sm:min-w-[118px] h-16 sm:h-20 px-2.5 sm:px-3 rounded-2xl border-2 flex flex-col justify-between py-2 text-left transition-transform active:scale-95 shadow-xl select-none ${
-                      ab.activeRatio > 0
-                        ? 'bg-amber-400 border-amber-200 text-slate-950'
-                        : ab.ready
-                          ? 'bg-slate-900/90 border-amber-400/75 text-white hover:bg-slate-800'
-                          : 'bg-slate-950/85 border-white/15 text-slate-400'
-                    }`}
-                  >
-                    <div className="flex items-center justify-between gap-1 w-full">
-                      <span className="text-[10px] sm:text-[11px] font-black uppercase tracking-wide truncate">
-                        {ab.name}
-                      </span>
-                      {showControlHints && (
-                        <span className="hidden sm:inline text-[9px] font-bold opacity-75">{keyLabel}</span>
-                      )}
-                    </div>
-
-                    <div className="w-full">
-                      <div className="text-[10px] font-extrabold leading-none mb-1 tabular-nums">
-                        {ab.activeRatio > 0
-                          ? 'ACTIVE'
-                          : ab.ready
-                            ? 'READY'
-                            : `CD ${Math.round(ab.cooldownRatio * 100)}%`}
-                      </div>
-                      <div className="w-full h-1.5 rounded-sm bg-black/40 overflow-hidden">
-                        <div
-                          className={`h-full transition-all duration-75 ${
-                            ab.activeRatio > 0
-                              ? 'bg-slate-950'
-                              : ab.ready
-                                ? 'bg-amber-400'
-                                : 'bg-sky-400'
-                          }`}
-                          style={{
-                            width: `${Math.round(
-                              (ab.activeRatio > 0 ? ab.activeRatio : ab.cooldownRatio) * 100
-                            )}%`,
-                          }}
-                        />
-                      </div>
-                    </div>
-                  </button>
-                );
-              })}
-
-            {/* PRIVATE JET TAKEOFF / LAND + CLIMB / DIVE CONTROLS */}
+            {/* REAL AIRCRAFT COCKPIT CONTROLS (Private Jet only) */}
             {hud.canFly && (
               <>
+                {/* Throttle Lever Control */}
+                <div className="h-16 sm:h-20 px-3 py-2 rounded-2xl bg-slate-950/88 border-2 border-sky-400/45 shadow-xl flex flex-col justify-between min-w-[138px] sm:min-w-[168px]">
+                  <div className="flex items-center justify-between gap-2 text-[10px] font-black text-slate-200 tabular-nums">
+                    <span className="text-sky-300">THROTTLE</span>
+                    <span className="text-amber-300">{Math.round(hud.jetThrottle * 100)}%</span>
+                  </div>
+                  <input
+                    type="range"
+                    min={0}
+                    max={100}
+                    value={Math.round(hud.jetThrottle * 100)}
+                    onChange={(e) => onSetJetThrottle(Number(e.target.value) / 100)}
+                    aria-label="Aircraft throttle"
+                    className="w-full h-2 accent-amber-400 cursor-pointer"
+                  />
+                  <div className="flex items-center justify-between text-[9px] font-bold text-slate-400 tabular-nums">
+                    <button
+                      type="button"
+                      onClick={() => onSetJetThrottle(0.25)}
+                      className="hover:text-white"
+                    >
+                      25%
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => onSetJetThrottle(0.65)}
+                      className="hover:text-white"
+                    >
+                      CRUISE
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => onSetJetThrottle(1)}
+                      className="text-amber-300 hover:text-amber-200"
+                    >
+                      MAX
+                    </button>
+                  </div>
+                </div>
+
+                {/* Takeoff / Land (Gear) */}
                 <button
                   type="button"
                   onClick={onToggleFlight}
-                  className={`h-16 sm:h-20 px-3 sm:px-3.5 rounded-2xl border-2 flex flex-col items-center justify-center gap-1 font-black text-xs transition-transform active:scale-95 shadow-xl select-none whitespace-nowrap ${
+                  className={`h-16 sm:h-20 px-3 sm:px-3.5 rounded-2xl border-2 flex flex-col items-center justify-center gap-0.5 font-black text-xs transition-transform active:scale-95 shadow-xl select-none whitespace-nowrap ${
                     hud.isFlying
                       ? 'bg-sky-500 border-sky-200 text-slate-950'
                       : 'bg-gradient-to-b from-amber-400 to-amber-500 border-amber-200 text-slate-950'
@@ -537,13 +528,26 @@ export const GameHUD: React.FC<GameHUDProps> = ({
                     <PlaneTakeoff className="w-5 h-5" />
                   )}
                   <span>{hud.isFlying ? 'LAND' : 'TAKE OFF'}</span>
+                  <span className="text-[9px] font-extrabold opacity-80">
+                    {hud.gearDown ? 'GEAR DN' : 'GEAR UP'}
+                    {showControlHints ? ' · F' : ''}
+                  </span>
+                </button>
+
+                {/* Turn Heading (East <-> West) */}
+                <button
+                  type="button"
+                  onClick={onTurnJet}
+                  className="h-16 sm:h-20 px-3 rounded-2xl bg-slate-900/92 border-2 border-white/25 hover:bg-slate-800 flex flex-col items-center justify-center gap-0.5 text-white font-black text-xs transition-transform active:scale-95 shadow-xl select-none whitespace-nowrap"
+                >
+                  <RotateCw className="w-4 h-4 text-sky-300" />
+                  <span>{hud.jetHeading === 1 ? 'TURN ←' : 'TURN →'}</span>
                   {showControlHints && (
-                    <span className="hidden sm:inline text-[9px] font-extrabold opacity-75">
-                      F / SPACE
-                    </span>
+                    <span className="hidden sm:inline text-[9px] font-semibold text-slate-300">Q</span>
                   )}
                 </button>
 
+                {/* Pitch Controls: Climb & Dive */}
                 <div className="flex items-end gap-1.5">
                   <button
                     ref={ascendBtnRef}
@@ -600,16 +604,23 @@ export const GameHUD: React.FC<GameHUDProps> = ({
               </>
             )}
 
-            {/* Compact Center Speed & RPM Bar (desktop/tablet) */}
+            {/* Compact Center Speed & RPM / Mach Strip (desktop/tablet) */}
             <div className="hidden lg:flex items-center gap-4 bg-slate-950/75 border border-white/15 rounded-xl px-4 py-2.5 text-xs text-slate-200 h-16">
               <div className="tabular-nums">
                 <span className="text-slate-400 mr-1.5">SPEED</span>
                 <span className="font-extrabold text-sm text-white">{hud.speedKmh} km/h</span>
+                {hud.canFly && (
+                  <span className="ml-2 text-xs font-black text-sky-300">
+                    PITCH {hud.jetPitchDeg >= 0 ? `+${hud.jetPitchDeg}` : hud.jetPitchDeg}°
+                  </span>
+                )}
               </div>
               <div className="w-24">
                 <div className="flex justify-between text-[10px] text-slate-400 mb-0.5">
-                  <span>{hud.canFly ? 'THRUST' : 'RPM'}</span>
-                  <span className="tabular-nums">{Math.round(hud.rpmRatio * 100)}%</span>
+                  <span>{hud.canFly ? 'MACH' : 'RPM'}</span>
+                  <span className="tabular-nums">
+                    {hud.canFly ? hud.machNumber.toFixed(2) : `${Math.round(hud.rpmRatio * 100)}%`}
+                  </span>
                 </div>
                 <div className="h-2 bg-slate-800 rounded-sm overflow-hidden">
                   <div
@@ -702,8 +713,8 @@ export const GameHUD: React.FC<GameHUDProps> = ({
             className="pointer-events-auto w-20 h-20 sm:w-26 sm:h-26 rounded-2xl bg-gradient-to-b from-emerald-500 to-emerald-700 border-2 border-emerald-200/80 shadow-2xl flex flex-col items-center justify-center text-white select-none shrink-0 active:brightness-110"
           >
             <div className="w-9 sm:w-12 h-2 rounded-full bg-emerald-100/45 mb-1.5" />
-            <span className="text-xs sm:text-base font-black tracking-wide">
-              {hud.canFly && hud.isFlying ? 'FLY →' : hud.canFly ? 'THRUST' : 'GAS'}
+            <span className="text-[11px] sm:text-sm font-black tracking-wide whitespace-nowrap">
+              {hud.canFly ? 'MAX THRUST' : 'GAS'}
             </span>
             {showControlHints && (
               <span className="text-[10px] sm:text-[11px] font-semibold text-emerald-100/80">

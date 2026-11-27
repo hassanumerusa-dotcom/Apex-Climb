@@ -1,4 +1,4 @@
-import {TrackConfig} from './types';
+import {TrackConfig, TrackId} from './types';
 
 export interface CollectibleItem {
   id: number;
@@ -8,6 +8,20 @@ export interface CollectibleItem {
   value: number;
   collected: boolean;
 }
+
+const TRACK_SEED_OFFSETS: Record<TrackId, number> = {
+  countryside: 11.3,
+  desert: 47.9,
+  arctic: 93.7,
+  moon: 141.1,
+  extreme_hills: 197.4,
+  volcano_caldera: 243.8,
+  neon_highway: 291.2,
+  red_canyon: 339.6,
+  jungle_ruins: 387.1,
+  alpine_fjord: 435.5,
+  aurora_flats: 483.9,
+};
 
 /**
  * Smooth continuous progressive difficulty factor (0 at 0m -> ~0.9 at 2500m+).
@@ -22,6 +36,119 @@ export function getDifficultyLevel(distanceMeters: number): number {
   return Math.min(10, 1 + Math.floor(getDifficultyProgress(distanceMeters) * 10));
 }
 
+export function computeTrackElevation(track: TrackConfig, x: number): number {
+  if (x <= 10) return 0;
+
+  const dist = x - 10;
+  const introBlend = Math.min(1, dist / 30);
+  const diff = getDifficultyProgress(dist);
+  const ampScale = 0.68 + diff * 1.45;
+  const freqBumpScale = 0.25 + diff * 1.15;
+  const amp = track.hillAmplitude * ampScale;
+  const rough = track.hillRoughness;
+  const s = TRACK_SEED_OFFSETS[track.id] ?? 11.3;
+
+  switch (track.terrainStyle) {
+    case 'extreme_hills': {
+      // Very long, exceptionally tall mountain hills with realistic sustained climbs & ridges
+      const megaPeak =
+        (Math.sin(dist * 0.0082 - 1.1) * 0.55 + 0.55) * (24 + diff * 42); // Giant 24m..66m towering summits
+      const longClimb = Math.sin(dist * 0.021 + s * 0.3) * (8.5 + diff * 11.5); // Long sustained 200-300m mountain flanks
+      const midRidge = Math.sin(dist * 0.058 + s * 1.2) * (2.6 + diff * 2.4); // Realistic ridge shelves
+      const trailUndul = Math.sin(dist * 0.16 * rough + s * 2.3) * (0.75 + diff * 0.6); // Tire grip rock swells
+      const microStone = Math.sin(dist * 0.42 + s * 3.1) * 0.28 * freqBumpScale;
+      const climbRamp = Math.min(1, dist / 55);
+      return (megaPeak + longClimb + midRidge + trailUndul + microStone) * climbRamp;
+    }
+
+    case 'caldera': {
+      // Volcanic basalt shelves & deep caldera craters
+      const cone = Math.sin(dist * 0.019 + s) * 7.2 * (0.85 + diff * 0.8);
+      const stepWave = Math.sin(dist * 0.065 + s * 1.4);
+      const lavaShelf = Math.tanh(stepWave * 2.2) * 3.4 * amp;
+      const jagged = Math.sin(dist * 0.26 * rough + s * 2.6) * (0.65 + diff * 0.45);
+      const lip = Math.pow(Math.max(0, Math.sin(dist * 0.095 + s * 1.9)), 2.4) * (1.2 + diff * 1.9);
+      return (cone + lavaShelf + jagged + lip) * introBlend;
+    }
+
+    case 'highway': {
+      // Smooth high-speed skyway arches & rhythmic roller-coaster spans
+      const arch = Math.sin(dist * 0.024 + s) * 5.8 * amp;
+      const span = Math.sin(dist * 0.072 + s * 1.3) * 2.3 * amp;
+      const rampKick = Math.pow(Math.max(0, Math.sin(dist * 0.055 + s * 0.7)), 4) * (1.8 + diff * 2.2);
+      const deckJoint = Math.sin(dist * 0.18 + s * 2.1) * 0.25;
+      return (arch + span + rampKick + deckJoint) * introBlend;
+    }
+
+    case 'canyon': {
+      // Terracotta flat-top mesas & deep red gorge drops
+      const mesaBase = Math.sin(dist * 0.022 + s * 0.8);
+      const mesaPlateau = Math.tanh(mesaBase * 2.6) * (7.5 + diff * 8.5);
+      const canyonStep = Math.sin(dist * 0.088 + s * 1.6) * 2.1 * amp;
+      const sandstone = Math.sin(dist * 0.28 * rough + s * 2.7) * 0.48 * freqBumpScale;
+      return (mesaPlateau + canyonStep + sandstone) * introBlend;
+    }
+
+    case 'jungle': {
+      // Winding tropical root trails, mossy rises & stepped ancient temple terraces
+      const valley = Math.sin(dist * 0.021 + s * 0.6) * 5.2 * (0.85 + diff * 0.65);
+      const climb = Math.sin(dist * 0.082 + s * 1.5) * 2.4 * amp;
+      const terrace = Math.sin(dist * 0.22 * rough + s * 2.4) * (0.75 + diff * 0.5) * amp;
+      const roots = Math.sin(dist * 0.58 * rough + s * 3.8) * 0.42 * freqBumpScale;
+      return (valley + climb + terrace + roots) * introBlend;
+    }
+
+    case 'fjord': {
+      // Long sweeping coastal granite cliffs plunging toward fjord waters
+      const massif = Math.sin(dist * 0.015 + s * 0.4) * (10.5 + diff * 14);
+      const cliffRise = Math.sin(dist * 0.048 + s * 1.3) * 3.4 * amp;
+      const glacierBench = Math.sin(dist * 0.14 * rough + s * 2.2) * 1.15 * amp;
+      const granite = Math.sin(dist * 0.42 + s * 3.5) * 0.32 * freqBumpScale;
+      return (massif + cliffRise + glacierBench + granite) * Math.min(1, dist / 40);
+    }
+
+    case 'aurora': {
+      // Rhythmic icy crystal moguls + sweeping northern tundra swells
+      const tundra = Math.sin(dist * 0.018 + s * 0.9) * 6.5 * amp;
+      const mogul = Math.sin(dist * 0.098 + s * 1.8) * 2.25 * amp;
+      const crest = Math.pow(Math.max(0, Math.sin(dist * 0.068 + s * 2.2)), 2.5) * (1.2 + diff * 1.7);
+      const sparkle = Math.sin(dist * 0.34 * rough + s * 3.1) * 0.42 * freqBumpScale;
+      return (tundra + mogul + crest + sparkle) * introBlend;
+    }
+
+    default: {
+      // Countryside, Desert, Arctic, Moon proven signature profiles
+      const h1 = Math.sin(dist * 0.045 + s) * 2.75 * amp;
+      const h2 = Math.sin(dist * 0.115 + s * 1.7) * 1.5 * amp;
+      const h3 = Math.sin(dist * 0.245 * rough + s * 2.9) * (0.55 + diff * 0.55) * amp;
+      const h4 = Math.sin(dist * 0.54 * rough + s * 4.3) * 0.36 * freqBumpScale;
+      const jumpWindow = Math.max(0, Math.sin(dist * 0.075 + s * 2.1));
+      const kicker = Math.pow(jumpWindow, 3) * (0.4 + diff * 1.9);
+      const macro = Math.sin(dist * 0.013 + s * 0.5) * 4.0 * (0.8 + diff * 0.5);
+      return (h1 + h2 + h3 + h4 + kicker + macro) * introBlend;
+    }
+  }
+}
+
+export function sampleTrackPreviewPoints(
+  track: TrackConfig,
+  samples = 40,
+  spanMeters = 520
+): number[] {
+  const raw: number[] = [];
+  let min = Infinity;
+  let max = -Infinity;
+  for (let i = 0; i < samples; i++) {
+    const x = 15 + (i / Math.max(1, samples - 1)) * spanMeters;
+    const h = computeTrackElevation(track, x);
+    raw.push(h);
+    if (h < min) min = h;
+    if (h > max) max = h;
+  }
+  const range = Math.max(4, max - min);
+  return raw.map((h) => (h - min) / range);
+}
+
 export class TerrainWorld {
   private track: TrackConfig;
   private seedOffset: number;
@@ -34,14 +161,7 @@ export class TerrainWorld {
 
   constructor(track: TrackConfig) {
     this.track = track;
-    this.seedOffset =
-      track.id === 'countryside'
-        ? 11.3
-        : track.id === 'desert'
-          ? 47.9
-          : track.id === 'arctic'
-            ? 93.7
-            : 141.1;
+    this.seedOffset = TRACK_SEED_OFFSETS[track.id] ?? 11.3;
     this.nextFuelX = track.fuelIntervalMeters * 0.82;
     this.nextNitroX = 68;
     this.ensureGeneratedUntil(260);
@@ -56,7 +176,6 @@ export class TerrainWorld {
       if (x < -30) {
         return 4.5 + (-30 - x) * 0.9; // far vault wall
       }
-      // Smooth hidden sunken stone chamber plateau leading to the Golden Altar at x = -22
       return -0.25 * Math.sin(Math.min(1, Math.max(0, (-8 - x) / 10)) * Math.PI * 0.5);
     }
     if (x < -12) {
@@ -66,29 +185,7 @@ export class TerrainWorld {
       return 0;
     }
 
-    const dist = x - 10;
-    // Smooth ramp-in over the first 30 meters
-    const introBlend = Math.min(1, dist / 30);
-    // Smooth progressive difficulty curve: starts forgiving (0.68x), climbs smoothly to ~2.1x
-    const diff = getDifficultyProgress(dist);
-    const ampScale = 0.68 + diff * 1.45;
-    const freqBumpScale = 0.25 + diff * 1.15;
-    const amp = this.track.hillAmplitude * ampScale;
-    const rough = this.track.hillRoughness;
-    const s = this.seedOffset;
-
-    // Layered smooth periodic waves for natural rolling hills, bowls, jump crests & obstacle ripples
-    const h1 = Math.sin(dist * 0.045 + s) * 2.75 * amp;
-    const h2 = Math.sin(dist * 0.115 + s * 1.7) * 1.5 * amp;
-    const h3 = Math.sin(dist * 0.245 * rough + s * 2.9) * (0.55 + diff * 0.55) * amp;
-    const h4 = Math.sin(dist * 0.54 * rough + s * 4.3) * 0.36 * freqBumpScale;
-    // Asymmetric jump kicker crests that fade in gradually after ~160m
-    const jumpWindow = Math.max(0, Math.sin(dist * 0.075 + s * 2.1));
-    const kicker = Math.pow(jumpWindow, 3) * (0.4 + diff * 1.9);
-    // Gradual macro elevation drift
-    const macro = Math.sin(dist * 0.013 + s * 0.5) * 4.0 * (0.8 + diff * 0.5);
-
-    return (h1 + h2 + h3 + h4 + kicker + macro) * introBlend;
+    return computeTrackElevation(this.track, x);
   }
 
   public getSlope(x: number): number {
@@ -151,7 +248,7 @@ export class TerrainWorld {
       cursor += 24 + r * 18;
     }
 
-    // Spawn Fuel Jerrycans at steady, fair intervals (gradually widening with distance)
+    // Spawn Fuel Jerrycans at steady, fair intervals
     while (this.nextFuelX < endX) {
       const fx = this.nextFuelX;
       const fy = this.getHeight(fx) + 0.72;
@@ -197,7 +294,7 @@ export class TerrainWorld {
 
   public pruneBehind(minX: number): void {
     // Drop already-passed items far behind camera to keep memory constant on long runs
-    if (this.items.length > 260) {
+    if (this.items.length > 360) {
       this.items = this.items.filter((item) => item.x >= minX);
     }
   }

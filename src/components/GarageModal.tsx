@@ -1,5 +1,5 @@
 import React, {useEffect, useMemo, useRef, useState} from 'react';
-import {ArrowLeft, Check, Lock, Sparkles, Wrench, Zap} from 'lucide-react';
+import {ArrowLeft, Check, Lock, Plane, Sparkles, Wrench, Zap} from 'lucide-react';
 import {
   ABILITY_BADGE_LABELS,
   getUpgradeCost,
@@ -121,6 +121,22 @@ const VehicleMiniThumb: React.FC<{v: VehicleConfig}> = ({v}) => {
         <path d="M5 9 L14 9" stroke={v.accentColor} strokeWidth="2.2" />
         <circle cx="16" cy="23" r="4.8" fill="#09090B" stroke={v.accentColor} strokeWidth="1.5" />
         <circle cx="49" cy="23" r="4.8" fill="#09090B" stroke={v.accentColor} strokeWidth="1.5" />
+      </svg>
+    );
+  }
+  if (s === 'crawler') {
+    return (
+      <svg viewBox="0 0 64 32" className="w-12 h-7 shrink-0">
+        <path
+          d="M7 18 L12 8 L33 8 L45 12 L56 14 L57 19 Z"
+          fill={v.bodyColor}
+          stroke={v.accentColor}
+          strokeWidth="1.5"
+        />
+        <line x1="15" y1="8" x2="32" y2="8" stroke={v.accentColor} strokeWidth="2.2" />
+        <circle cx="13" cy="23" r="6" fill="#0F172A" stroke={v.accentColor} strokeWidth="1.6" />
+        <circle cx="32" cy="23" r="6" fill="#0F172A" stroke={v.accentColor} strokeWidth="1.6" />
+        <circle cx="51" cy="23" r="6" fill="#0F172A" stroke={v.accentColor} strokeWidth="1.6" />
       </svg>
     );
   }
@@ -252,9 +268,10 @@ export const GarageModal: React.FC<GarageModalProps> = ({
     tires: 1,
     fuel: 1,
   };
-  const approxTopKmh = Math.round(
-    inspectedVehicle.maxWheelSpeed * inspectedVehicle.wheelRadius * 3.6 * 0.95
-  );
+  const approxTopKmh =
+    inspectedVehicle.visualStyle === 'private_jet'
+      ? 1680
+      : Math.round(inspectedVehicle.maxWheelSpeed * inspectedVehicle.wheelRadius * 3.6 * 0.95);
   const clearanceM = (
     inspectedVehicle.wheelRestY +
     inspectedVehicle.wheelRadius -
@@ -376,7 +393,8 @@ export const GarageModal: React.FC<GarageModalProps> = ({
                   <div className="min-w-0">
                     <div className="font-bold text-white text-sm truncate">{v.name}</div>
                     <div className="text-[11px] font-semibold text-slate-400 truncate">
-                      {VEHICLE_CATEGORY_LABELS[v.category]} · {ABILITY_BADGE_LABELS[v.ability.type]}
+                      {VEHICLE_CATEGORY_LABELS[v.category]} ·{' '}
+                      {v.ability ? ABILITY_BADGE_LABELS[v.ability.type] : 'Mach 1.38 Aircraft'}
                     </div>
                   </div>
                 </div>
@@ -449,7 +467,13 @@ export const GarageModal: React.FC<GarageModalProps> = ({
               }`}
             >
               <Sparkles className="w-3 h-3" />
-              {previewAbilityFx ? 'FX On' : 'Preview Ability FX'}
+              {inspectedVehicle.canFly
+                ? previewAbilityFx
+                  ? 'Flight FX On'
+                  : 'Preview Flight'
+                : previewAbilityFx
+                  ? 'FX On'
+                  : 'Preview Ability FX'}
             </button>
           </div>
 
@@ -545,64 +569,55 @@ export const GarageModal: React.FC<GarageModalProps> = ({
             </div>
           </div>
 
-          {/* Dedicated Special Ability Card */}
-          <div className="bg-emerald-950/35 border border-emerald-400/35 rounded-xl p-3 flex items-start justify-between gap-3">
-            <div className="flex items-start gap-2.5 min-w-0">
-              <div className="w-8 h-8 rounded-lg bg-emerald-500/20 border border-emerald-400/40 flex items-center justify-center shrink-0 mt-0.5">
-                <Zap className="w-4 h-4 text-emerald-300" />
-              </div>
-              <div className="min-w-0">
-                <div className="flex flex-wrap items-center gap-2">
-                  <span className="text-xs font-black text-emerald-300 uppercase tracking-wide">
-                    Special Ability · {inspectedVehicle.ability.name}
-                  </span>
-                  <span className="text-[11px] font-bold text-slate-300 tabular-nums">
-                    {ABILITY_BADGE_LABELS[inspectedVehicle.ability.type]}
-                  </span>
+          {/* Dedicated Special Ability Card OR Supersonic Flight Systems Card */}
+          {inspectedVehicle.ability ? (
+            <div className="bg-emerald-950/35 border border-emerald-400/35 rounded-xl p-3 flex items-start justify-between gap-3">
+              <div className="flex items-start gap-2.5 min-w-0">
+                <div className="w-8 h-8 rounded-lg bg-emerald-500/20 border border-emerald-400/40 flex items-center justify-center shrink-0 mt-0.5">
+                  <Zap className="w-4 h-4 text-emerald-300" />
                 </div>
-                <p className="text-xs text-slate-200 mt-0.5 leading-relaxed">
-                  {inspectedVehicle.ability.description}
-                </p>
+                <div className="min-w-0">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="text-xs font-black text-emerald-300 uppercase tracking-wide">
+                      Special Ability · {inspectedVehicle.ability.name}
+                    </span>
+                    <span className="text-[11px] font-bold text-slate-300 tabular-nums">
+                      {ABILITY_BADGE_LABELS[inspectedVehicle.ability.type]}
+                    </span>
+                  </div>
+                  <p className="text-xs text-slate-200 mt-0.5 leading-relaxed">
+                    {inspectedVehicle.ability.description}
+                  </p>
+                </div>
+              </div>
+
+              <div className="text-right text-[10px] font-bold text-slate-300 tabular-nums shrink-0">
+                <div>DUR {inspectedVehicle.ability.durationSec}s</div>
+                <div className="text-slate-400">CD {inspectedVehicle.ability.cooldownSec}s</div>
               </div>
             </div>
-
-            <div className="text-right text-[10px] font-bold text-slate-300 tabular-nums shrink-0">
-              <div>DUR {inspectedVehicle.ability.durationSec}s</div>
-              <div className="text-slate-400">CD {inspectedVehicle.ability.cooldownSec}s</div>
-            </div>
-          </div>
-
-          {inspectedVehicle.extraAbilities &&
-            inspectedVehicle.extraAbilities.map((exAb, i) => (
-              <div
-                key={exAb.type}
-                className="bg-amber-950/30 border border-amber-400/35 rounded-xl p-3 flex items-start justify-between gap-3"
-              >
-                <div className="flex items-start gap-2.5 min-w-0">
-                  <div className="w-8 h-8 rounded-lg bg-amber-500/20 border border-amber-400/40 flex items-center justify-center shrink-0 mt-0.5">
-                    <Sparkles className="w-4 h-4 text-amber-300" />
-                  </div>
-                  <div className="min-w-0">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <span className="text-xs font-black text-amber-300 uppercase tracking-wide">
-                        Jet Signature #{i + 2} · {exAb.name}
-                      </span>
-                      <span className="text-[11px] font-bold text-slate-300 tabular-nums">
-                        {ABILITY_BADGE_LABELS[exAb.type]}
-                      </span>
-                    </div>
-                    <p className="text-xs text-slate-200 mt-0.5 leading-relaxed">
-                      {exAb.description}
-                    </p>
-                  </div>
+          ) : inspectedVehicle.canFly ? (
+            <div className="bg-sky-950/40 border border-sky-400/35 rounded-xl p-3 flex items-start justify-between gap-3">
+              <div className="flex items-start gap-2.5 min-w-0">
+                <div className="w-8 h-8 rounded-lg bg-sky-500/20 border border-sky-400/40 flex items-center justify-center shrink-0 mt-0.5">
+                  <Plane className="w-4 h-4 text-sky-300" />
                 </div>
-
-                <div className="text-right text-[10px] font-bold text-slate-300 tabular-nums shrink-0">
-                  <div>DUR {exAb.durationSec}s</div>
-                  <div className="text-slate-400">CD {exAb.cooldownSec}s</div>
+                <div className="min-w-0">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="text-xs font-black text-sky-300 uppercase tracking-wide">
+                      Supersonic Aircraft Flight Systems
+                    </span>
+                    <span className="text-[11px] font-bold text-amber-300 tabular-nums">
+                      MACH 1.38 · 1,000m / 3s
+                    </span>
+                  </div>
+                  <p className="text-xs text-slate-200 mt-0.5 leading-relaxed">
+                    Full pilot cockpit controls: Throttle Lever (0–100% + Max Afterburner), Climb &amp; Dive Pitch, heading Turn, and retractable landing gear Takeoff/Landing. No Nitro needed.
+                  </p>
                 </div>
               </div>
-            ))}
+            </div>
+          ) : null}
 
           {/* Performance Upgrades Grid */}
           {isInspectedUnlocked ? (
