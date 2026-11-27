@@ -1,0 +1,1451 @@
+import {VEHICLES} from './data';
+import {GameSimulation} from './physics';
+import {CollectibleItem} from './terrain';
+import {RemoteCarRenderState, TrackConfig, VehicleConfig} from './types';
+
+export interface CameraState {
+  x: number;
+  y: number;
+  zoom: number; // pixels per meter
+}
+
+export class GameRenderer {
+  private camera: CameraState = {x: 4, y: 1.5, zoom: 34};
+  private defaultDriverImg: HTMLImageElement | null = null;
+  private defaultDriverLoaded = false;
+
+  private customDriverUrl: string | null = null;
+  private customDriverImg: HTMLImageElement | null = null;
+  private customDriverLoaded = false;
+
+  private remoteDriverUrl: string | null = null;
+  private remoteDriverImg: HTMLImageElement | null = null;
+  private remoteDriverLoaded = false;
+
+  private remoteOffscreen: HTMLCanvasElement | null = null;
+
+  constructor() {
+    const img = new Image();
+    img.onload = () => {
+      this.defaultDriverLoaded = true;
+    };
+    img.src = './assets/driver_front.jpg';
+    this.defaultDriverImg = img;
+  }
+
+  public setCustomDriverImage(dataUrl: string | null): void {
+    if (dataUrl === this.customDriverUrl) return;
+    this.customDriverUrl = dataUrl;
+    if (!dataUrl) {
+      this.customDriverImg = null;
+      this.customDriverLoaded = false;
+      return;
+    }
+    this.customDriverLoaded = false;
+    const img = new Image();
+    img.onload = () => {
+      if (this.customDriverUrl === dataUrl) {
+        this.customDriverLoaded = true;
+      }
+    };
+    img.src = dataUrl;
+    this.customDriverImg = img;
+  }
+
+  public setRemoteDriverImage(dataUrl: string | null): void {
+    if (dataUrl === this.remoteDriverUrl) return;
+    this.remoteDriverUrl = dataUrl;
+    if (!dataUrl) {
+      this.remoteDriverImg = null;
+      this.remoteDriverLoaded = false;
+      return;
+    }
+    this.remoteDriverLoaded = false;
+    const img = new Image();
+    img.onload = () => {
+      if (this.remoteDriverUrl === dataUrl) {
+        this.remoteDriverLoaded = true;
+      }
+    };
+    img.src = dataUrl;
+    this.remoteDriverImg = img;
+  }
+
+  public resetCamera(sim: GameSimulation): void {
+    this.camera.x = sim.v.x + 3.5;
+    this.camera.y = sim.v.y + 0.8;
+  }
+
+  public render(
+    ctx: CanvasRenderingContext2D,
+    width: number,
+    height: number,
+    sim: GameSimulation,
+    timeSec: number,
+    dt: number,
+    remoteCar: RemoteCarRenderState | null = null,
+    followRemote = false
+  ): void {
+    const v = sim.v;
+    const track = sim.trackCfg;
+    const focus = followRemote && remoteCar ? remoteCar : v;
+
+    const baseZoom = Math.max(22, Math.min(48, height / 11.2));
+    const speedZoomFactor = 1 - Math.min(0.18, Math.hypot(focus.vx, focus.vy) * 0.008);
+    const targetZoom = baseZoom * speedZoomFactor;
+    this.camera.zoom += (targetZoom - this.camera.zoom) * Math.min(1, dt * 4);
+
+    const leadX = Math.max(2.6, Math.min(6.2, 3.2 + focus.vx * 0.22));
+    const targetCamX = focus.x + leadX;
+    const targetCamY = focus.y + 0.85;
+    this.camera.x += (targetCamX - this.camera.x) * Math.min(1, dt * 7);
+    this.camera.y += (targetCamY - this.camera.y) * Math.min(1, dt * 6);
+
+    const shakeX = sim.cameraShake > 0 ? (Math.random() - 0.5) * sim.cameraShake * 18 : 0;
+    const shakeY = sim.cameraShake > 0 ? (Math.random() - 0.5) * sim.cameraShake * 18 : 0;
+
+    const zoom = this.camera.zoom;
+    const camX = this.camera.x;
+    const camY = this.camera.y;
+
+    const worldToScreenX = (wx: number) => width * 0.36 + (wx - camX) * zoom + shakeX;
+    const worldToScreenY = (wy: number) => height * 0.56 - (wy - camY) * zoom + shakeY;
+
+    // 1. Sky Gradient
+    const skyGrad = ctx.createLinearGradient(0, 0, 0, height);
+    skyGrad.addColorStop(0, track.skyTop);
+    skyGrad.addColorStop(1, track.skyBottom);
+    ctx.fillStyle = skyGrad;
+    ctx.fillRect(0, 0, width, height);
+
+    // 2. Celestial body / stars / clouds
+    this.drawSkyDetails(ctx, width, height, track, camX, timeSec);
+
+    // 3. Parallax Hills & Mountains
+    this.drawParallaxLayer(
+      ctx,
+      width,
+      height,
+      camX * 0.14,
+      height * 0.62,
+      height * 0.15,
+      0.0038,
+      track.farHillColor
+    );
+    this.drawParallaxLayer(
+      ctx,
+      width,
+      height,
+      camX * 0.32,
+      height * 0.72,
+      height * 0.11,
+      0.0065,
+      track.midHillColor
+    );
+
+    const minWorldX = camX - (width * 0.45) / zoom - 2;
+    const maxWorldX = camX + (width * 0.72) / zoom + 2;
+
+    if (track.id === 'countryside') {
+      this.drawCountrysideProps(ctx, sim, minWorldX, maxWorldX, worldToScreenX, worldToScreenY, zoom);
+    }
+
+    // 4. Terrain Fill & Top Crust
+    this.drawTerrain(ctx, width, height, sim, minWorldX, maxWorldX, worldToScreenX, worldToScreenY);
+
+    // 5. Distance Milestones & Personal Best Flag
+    this.drawMilestones(ctx, sim, minWorldX, maxWorldX, worldToScreenX, worldToScreenY, zoom);
+
+    // 6. Collectibles
+    const items = sim.terrain.getItemsInRange(minWorldX, maxWorldX);
+    for (let i = 0; i < items.length; i++) {
+      this.drawCollectible(ctx, items[i], worldToScreenX, worldToScreenY, zoom, timeSec);
+    }
+
+    // 7A. Remote Opponent Vehicle (drawn behind local car with clean uniform reduced opacity)
+    if (remoteCar) {
+      this.drawRemoteVehicle(
+        ctx,
+        width,
+        height,
+        remoteCar,
+        sim.maxDistance,
+        worldToScreenX,
+        worldToScreenY,
+        zoom
+      );
+    }
+
+    // 7B. Local Vehicle + Suspension + Clean Oval Driver Face (full 1.0 opacity)
+    this.drawVehicle(ctx, sim, worldToScreenX, worldToScreenY, zoom);
+
+    // 8. Pooled Particles
+    for (let i = 0; i < sim.particles.length; i++) {
+      const p = sim.particles[i];
+      if (!p.active) continue;
+      const sx = worldToScreenX(p.x);
+      const sy = worldToScreenY(p.y);
+      const alpha = Math.max(0, p.life / p.maxLife);
+      ctx.globalAlpha = alpha;
+      ctx.fillStyle = p.color;
+      ctx.beginPath();
+      ctx.arc(sx, sy, Math.max(1.5, p.size * zoom), 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.globalAlpha = 1;
+
+    // 9. World-space Floating Popups
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    for (let i = 0; i < sim.popups.length; i++) {
+      const pop = sim.popups[i];
+      if (!pop.active) continue;
+      const sx = worldToScreenX(pop.x);
+      const sy = worldToScreenY(pop.y);
+      const alpha = Math.min(1, (pop.life / pop.maxLife) * 1.4);
+      ctx.globalAlpha = alpha;
+      ctx.font = `800 ${Math.round(Math.max(16, zoom * 0.52))}px Outfit, system-ui, sans-serif`;
+      ctx.lineWidth = 4;
+      ctx.strokeStyle = 'rgba(15, 23, 42, 0.85)';
+      ctx.strokeText(pop.text, sx, sy);
+      ctx.fillStyle = pop.color;
+      ctx.fillText(pop.text, sx, sy);
+    }
+    ctx.globalAlpha = 1;
+  }
+
+  private drawCountrysideProps(
+    ctx: CanvasRenderingContext2D,
+    sim: GameSimulation,
+    minWorldX: number,
+    maxWorldX: number,
+    worldToScreenX: (x: number) => number,
+    worldToScreenY: (y: number) => number,
+    zoom: number
+  ): void {
+    const first = Math.floor(minWorldX / 16) * 16;
+    for (let x = first; x <= maxWorldX; x += 16) {
+      if (x < 6) continue;
+      const wx = x + ((Math.abs(x * 13) % 7) - 3);
+      const wy = sim.terrain.getHeight(wx);
+      const sx = worldToScreenX(wx);
+      const sy = worldToScreenY(wy);
+
+      const h = zoom * (1.8 + (Math.abs(x) % 3) * 0.35);
+      ctx.fillStyle = '#5C3A21';
+      ctx.fillRect(sx - zoom * 0.1, sy - h * 0.45, zoom * 0.2, h * 0.48);
+
+      ctx.fillStyle = '#15803D';
+      ctx.beginPath();
+      ctx.arc(sx, sy - h * 0.58, h * 0.34, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#22C55E';
+      ctx.beginPath();
+      ctx.arc(sx - h * 0.1, sy - h * 0.68, h * 0.22, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
+
+  private drawSkyDetails(
+    ctx: CanvasRenderingContext2D,
+    width: number,
+    height: number,
+    track: TrackConfig,
+    camX: number,
+    timeSec: number
+  ): void {
+    if (track.weatherType === 'stars') {
+      ctx.fillStyle = '#F8FAFC';
+      for (let i = 0; i < 42; i++) {
+        const sx = (((i * 197 - camX * 2.5) % width) + width) % width;
+        const sy = (i * 89) % (height * 0.55);
+        const twinkle = 0.45 + 0.55 * Math.sin(timeSec * 2.2 + i);
+        ctx.globalAlpha = twinkle;
+        ctx.fillRect(sx, sy, i % 3 === 0 ? 2.5 : 1.5, i % 3 === 0 ? 2.5 : 1.5);
+      }
+      ctx.globalAlpha = 1;
+      const earthX = width * 0.82;
+      const earthY = height * 0.22;
+      ctx.fillStyle = '#2563EB';
+      ctx.beginPath();
+      ctx.arc(earthX, earthY, Math.min(width, height) * 0.085, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#22C55E';
+      ctx.beginPath();
+      ctx.arc(earthX - 8, earthY - 4, Math.min(width, height) * 0.035, 0, Math.PI * 2);
+      ctx.fill();
+    } else {
+      const sunX = width * 0.82;
+      const sunY = height * 0.2;
+      const r = Math.min(width, height) * 0.075;
+      ctx.fillStyle = track.sunColor;
+      ctx.globalAlpha = 0.25;
+      ctx.beginPath();
+      ctx.arc(sunX, sunY, r * 1.6, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.globalAlpha = 0.95;
+      ctx.beginPath();
+      ctx.arc(sunX, sunY, r, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.globalAlpha = 1;
+
+      if (track.id === 'countryside' || track.id === 'arctic') {
+        ctx.fillStyle = 'rgba(255, 255, 255, 0.55)';
+        for (let i = 0; i < 5; i++) {
+          const cx =
+            (((i * 310 - camX * 4 + timeSec * 6) % (width + 200) + width + 200) % (width + 200)) -
+            100;
+          const cy = height * (0.14 + (i % 3) * 0.08);
+          ctx.beginPath();
+          ctx.ellipse(cx, cy, 46, 18, 0, 0, Math.PI * 2);
+          ctx.ellipse(cx + 26, cy - 8, 28, 16, 0, 0, Math.PI * 2);
+          ctx.ellipse(cx - 24, cy - 4, 24, 14, 0, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      }
+    }
+  }
+
+  private drawParallaxLayer(
+    ctx: CanvasRenderingContext2D,
+    width: number,
+    height: number,
+    scroll: number,
+    baseY: number,
+    amp: number,
+    freq: number,
+    color: string
+  ): void {
+    ctx.fillStyle = color;
+    ctx.beginPath();
+    ctx.moveTo(0, height);
+    const step = 28;
+    for (let sx = 0; sx <= width + step; sx += step) {
+      const worldSample = sx + scroll * 20;
+      const h =
+        Math.sin(worldSample * freq) * amp * 0.65 +
+        Math.sin(worldSample * freq * 2.1 + 1.3) * amp * 0.35;
+      ctx.lineTo(sx, baseY - h);
+    }
+    ctx.lineTo(width, height);
+    ctx.closePath();
+    ctx.fill();
+  }
+
+  private drawTerrain(
+    ctx: CanvasRenderingContext2D,
+    _width: number,
+    height: number,
+    sim: GameSimulation,
+    minWorldX: number,
+    maxWorldX: number,
+    worldToScreenX: (x: number) => number,
+    worldToScreenY: (y: number) => number
+  ): void {
+    const track = sim.trackCfg;
+    const stepMeters = 0.45;
+    const startX = Math.floor(minWorldX / stepMeters) * stepMeters;
+
+    const groundGrad = ctx.createLinearGradient(0, height * 0.45, 0, height);
+    groundGrad.addColorStop(0, track.groundFillTop);
+    groundGrad.addColorStop(1, track.groundFillBottom);
+
+    ctx.beginPath();
+    ctx.moveTo(worldToScreenX(startX), height + 10);
+    for (let wx = startX; wx <= maxWorldX + stepMeters; wx += stepMeters) {
+      const wy = sim.terrain.getHeight(wx);
+      ctx.lineTo(worldToScreenX(wx), worldToScreenY(wy));
+    }
+    ctx.lineTo(worldToScreenX(maxWorldX + stepMeters), height + 10);
+    ctx.closePath();
+    ctx.fillStyle = groundGrad;
+    ctx.fill();
+
+    ctx.beginPath();
+    let started = false;
+    for (let wx = startX; wx <= maxWorldX + stepMeters; wx += stepMeters) {
+      const sx = worldToScreenX(wx);
+      const sy = worldToScreenY(sim.terrain.getHeight(wx));
+      if (!started) {
+        ctx.moveTo(sx, sy);
+        started = true;
+      } else {
+        ctx.lineTo(sx, sy);
+      }
+    }
+    ctx.lineWidth = Math.max(8, this.camera.zoom * 0.28);
+    ctx.lineJoin = 'round';
+    ctx.lineCap = 'round';
+    ctx.strokeStyle = track.surfaceStrokeColor;
+    ctx.stroke();
+
+    ctx.lineWidth = Math.max(3, this.camera.zoom * 0.1);
+    ctx.strokeStyle = track.surfaceTrimColor;
+    ctx.stroke();
+  }
+
+  private drawMilestones(
+    ctx: CanvasRenderingContext2D,
+    sim: GameSimulation,
+    minWorldX: number,
+    maxWorldX: number,
+    worldToScreenX: (x: number) => number,
+    worldToScreenY: (y: number) => number,
+    zoom: number
+  ): void {
+    const first = Math.max(100, Math.ceil((minWorldX - 2) / 100) * 100);
+    for (let m = first; m <= maxWorldX; m += 100) {
+      const wx = m + 2;
+      const wy = sim.terrain.getHeight(wx);
+      const sx = worldToScreenX(wx);
+      const sy = worldToScreenY(wy);
+
+      ctx.strokeStyle = '#E2E8F0';
+      ctx.lineWidth = Math.max(2, zoom * 0.07);
+      ctx.beginPath();
+      ctx.moveTo(sx, sy);
+      ctx.lineTo(sx, sy - zoom * 1.85);
+      ctx.stroke();
+
+      ctx.fillStyle = '#0F172A';
+      ctx.fillRect(sx - zoom * 0.65, sy - zoom * 2.25, zoom * 1.3, zoom * 0.56);
+      ctx.strokeStyle = '#FACC15';
+      ctx.lineWidth = 1.5;
+      ctx.strokeRect(sx - zoom * 0.65, sy - zoom * 2.25, zoom * 1.3, zoom * 0.56);
+
+      ctx.fillStyle = '#F8FAFC';
+      ctx.font = `700 ${Math.round(Math.max(10, zoom * 0.3))}px Outfit, sans-serif`;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(`${m}m`, sx, sy - zoom * 1.97);
+    }
+
+    if (sim.bestDistance >= 20) {
+      const bx = sim.bestDistance + 2;
+      if (bx >= minWorldX && bx <= maxWorldX) {
+        const by = sim.terrain.getHeight(bx);
+        const sx = worldToScreenX(bx);
+        const sy = worldToScreenY(by);
+        ctx.strokeStyle = '#FACC15';
+        ctx.lineWidth = 3;
+        ctx.beginPath();
+        ctx.moveTo(sx, sy);
+        ctx.lineTo(sx, sy - zoom * 2.3);
+        ctx.stroke();
+
+        ctx.fillStyle = '#FACC15';
+        ctx.beginPath();
+        ctx.moveTo(sx, sy - zoom * 2.3);
+        ctx.lineTo(sx + zoom * 0.9, sy - zoom * 2.0);
+        ctx.lineTo(sx, sy - zoom * 1.7);
+        ctx.closePath();
+        ctx.fill();
+      }
+    }
+  }
+
+  private drawCollectible(
+    ctx: CanvasRenderingContext2D,
+    item: CollectibleItem,
+    worldToScreenX: (x: number) => number,
+    worldToScreenY: (y: number) => number,
+    zoom: number,
+    timeSec: number
+  ): void {
+    const bob = Math.sin(timeSec * 4.2 + item.x * 0.6) * 0.1;
+    const sx = worldToScreenX(item.x);
+    const sy = worldToScreenY(item.y + bob);
+
+    if (item.kind === 'coin') {
+      const r = zoom * 0.36;
+      const spinScale = 0.55 + 0.45 * Math.abs(Math.cos(timeSec * 3.8 + item.id));
+      ctx.save();
+      ctx.translate(sx, sy);
+      ctx.scale(spinScale, 1);
+
+      ctx.fillStyle = item.value >= 100 ? '#F59E0B' : '#FACC15';
+      ctx.beginPath();
+      ctx.arc(0, 0, r, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.lineWidth = Math.max(2, zoom * 0.06);
+      ctx.strokeStyle = '#FEF08A';
+      ctx.stroke();
+
+      ctx.fillStyle = '#92400E';
+      ctx.font = `800 ${Math.round(Math.max(10, r * 0.92))}px Outfit, sans-serif`;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(String(item.value), 0, 1);
+      ctx.restore();
+    } else {
+      const w = zoom * 0.72;
+      const h = zoom * 0.86;
+      ctx.save();
+      ctx.translate(sx, sy);
+
+      ctx.fillStyle = 'rgba(239, 68, 68, 0.25)';
+      ctx.beginPath();
+      ctx.arc(0, 0, w * 0.85, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.fillStyle = '#DC2626';
+      ctx.strokeStyle = '#FEE2E2';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.roundRect(-w / 2, -h / 2, w, h, zoom * 0.12);
+      ctx.fill();
+      ctx.stroke();
+
+      ctx.fillStyle = '#991B1B';
+      ctx.fillRect(-w * 0.25, -h * 0.42, w * 0.45, h * 0.14);
+      ctx.fillStyle = '#FACC15';
+      ctx.fillRect(w * 0.2, -h * 0.58, w * 0.18, h * 0.14);
+
+      ctx.fillStyle = '#FFFFFF';
+      ctx.font = `800 ${Math.round(Math.max(9, zoom * 0.28))}px Outfit, sans-serif`;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText('FUEL', 0, h * 0.08);
+      ctx.restore();
+    }
+  }
+
+  private drawRemoteVehicle(
+    ctx: CanvasRenderingContext2D,
+    viewWidth: number,
+    viewHeight: number,
+    remote: RemoteCarRenderState,
+    localDist: number,
+    worldToScreenX: (x: number) => number,
+    worldToScreenY: (y: number) => number,
+    zoom: number
+  ): void {
+    const cfg = VEHICLES[remote.vehicleId] || VEHICLES.jeep;
+    const sx = worldToScreenX(remote.x);
+    const sy = worldToScreenY(remote.y);
+
+    // Off-screen directional indicator when opponent pulls ahead or falls behind
+    const margin = zoom * 3.5;
+    if (sx < -margin || sx > viewWidth + margin) {
+      const onRight = sx > viewWidth + margin;
+      const delta = remote.dist - localDist;
+      const deltaLabel = delta >= 0 ? `+${delta}m` : `${delta}m`;
+      const pillText = onRight
+        ? `${remote.name} · ${deltaLabel} →`
+        : `← ${remote.name} · ${deltaLabel}`;
+
+      ctx.save();
+      ctx.font = '800 12px Outfit, system-ui, sans-serif';
+      const tw = ctx.measureText(pillText).width + 20;
+      const clampedY = Math.max(92, Math.min(viewHeight - 110, sy));
+      const px = onRight ? viewWidth - tw - 14 : 14;
+      const py = clampedY - 16;
+
+      ctx.fillStyle = 'rgba(15, 23, 42, 0.85)';
+      ctx.strokeStyle = remote.crashed ? 'rgba(244, 63, 94, 0.7)' : 'rgba(56, 189, 248, 0.7)';
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.roundRect(px, py, tw, 30, 10);
+      ctx.fill();
+      ctx.stroke();
+
+      ctx.fillStyle = remote.crashed ? '#FDA4AF' : '#E0F2FE';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(pillText, px + tw / 2, py + 15);
+      ctx.restore();
+      return;
+    }
+
+    // Render opponent car into an offscreen buffer at full alpha, then composite at 0.54 opacity
+    // so overlapping vehicle parts never double-blend or look patchy.
+    const boxW = Math.max(180, Math.ceil(zoom * 6.4));
+    const boxH = Math.max(160, Math.ceil(zoom * 5.2));
+    if (!this.remoteOffscreen) {
+      this.remoteOffscreen = document.createElement('canvas');
+    }
+    if (this.remoteOffscreen.width !== boxW || this.remoteOffscreen.height !== boxH) {
+      this.remoteOffscreen.width = boxW;
+      this.remoteOffscreen.height = boxH;
+    }
+    const offCtx = this.remoteOffscreen.getContext('2d');
+    if (offCtx) {
+      offCtx.clearRect(0, 0, boxW, boxH);
+      const originX = boxW * 0.5;
+      const originY = boxH * 0.56;
+      const offWorldToScreenX = (wx: number) => originX + (wx - remote.x) * zoom;
+      const offWorldToScreenY = (wy: number) => originY - (wy - remote.y) * zoom;
+
+      this.drawVehicleEntity(
+        offCtx,
+        cfg,
+        remote.x,
+        remote.y,
+        remote.theta,
+        remote.rearComp,
+        remote.frontComp,
+        remote.wheelAngle,
+        remote.headBobOffset,
+        remote.headTiltOffset,
+        offWorldToScreenX,
+        offWorldToScreenY,
+        zoom,
+        true
+      );
+
+      ctx.save();
+      ctx.globalAlpha = 0.54;
+      ctx.drawImage(this.remoteOffscreen, sx - originX, sy - originY);
+      ctx.restore();
+    }
+
+    // Crisp nameplate above opponent car
+    ctx.save();
+    const label = remote.crashed ? `${remote.name} · CRASHED` : `${remote.name} · ${remote.dist}m`;
+    ctx.font = '800 11px Outfit, system-ui, sans-serif';
+    const textW = ctx.measureText(label).width + 14;
+    const tagY = sy - zoom * 1.95;
+    ctx.fillStyle = 'rgba(15, 23, 42, 0.78)';
+    ctx.strokeStyle = remote.crashed ? 'rgba(244, 63, 94, 0.75)' : 'rgba(56, 189, 248, 0.75)';
+    ctx.lineWidth = 1.25;
+    ctx.beginPath();
+    ctx.roundRect(sx - textW / 2, tagY - 10, textW, 20, 6);
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.fillStyle = remote.crashed ? '#FDA4AF' : '#BAE6FD';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(label, sx, tagY);
+    ctx.restore();
+  }
+
+  private drawVehicle(
+    ctx: CanvasRenderingContext2D,
+    sim: GameSimulation,
+    worldToScreenX: (x: number) => number,
+    worldToScreenY: (y: number) => number,
+    zoom: number
+  ): void {
+    const v = sim.v;
+    this.drawVehicleEntity(
+      ctx,
+      sim.vehicleCfg,
+      v.x,
+      v.y,
+      v.theta,
+      v.rearComp,
+      v.frontComp,
+      v.wheelAngle,
+      v.headBobOffset,
+      v.headTiltOffset,
+      worldToScreenX,
+      worldToScreenY,
+      zoom,
+      false
+    );
+  }
+
+  private drawVehicleEntity(
+    ctx: CanvasRenderingContext2D,
+    cfg: VehicleConfig,
+    x: number,
+    y: number,
+    theta: number,
+    rearComp: number,
+    frontComp: number,
+    wheelAngle: number,
+    headBobOffset: number,
+    headTiltOffset: number,
+    worldToScreenX: (x: number) => number,
+    worldToScreenY: (y: number) => number,
+    zoom: number,
+    isRemote: boolean
+  ): void {
+    const cosT = Math.cos(theta);
+    const sinT = Math.sin(theta);
+
+    const cx = worldToScreenX(x);
+    const cy = worldToScreenY(y);
+
+    const toScreen = (lx: number, lyUp: number) => {
+      const wx = x + lx * cosT - lyUp * sinT;
+      const wy = y + lx * sinT + lyUp * cosT;
+      return {x: worldToScreenX(wx), y: worldToScreenY(wy)};
+    };
+
+    // Suspension struts & wheels
+    const rearMount = toScreen(cfg.rearWheelX, -0.04);
+    const frontMount = toScreen(cfg.frontWheelX, -0.04);
+    const rearWheelPos = toScreen(cfg.rearWheelX, -cfg.wheelRestY + rearComp);
+    const frontWheelPos = toScreen(cfg.frontWheelX, -cfg.wheelRestY + frontComp);
+
+    this.drawStrut(ctx, rearMount, rearWheelPos, zoom, cfg);
+    this.drawStrut(ctx, frontMount, frontWheelPos, zoom, cfg);
+
+    ctx.save();
+    ctx.translate(cx, cy);
+    ctx.rotate(-theta);
+
+    // 1. Driver torso, neck, arms & clean oval face
+    const drvX = cfg.driverOffsetX * zoom;
+    const drvY = cfg.driverOffsetY * zoom;
+    this.drawDriverBodyAndHead(
+      ctx,
+      cfg,
+      drvX,
+      drvY,
+      headBobOffset * zoom,
+      headTiltOffset,
+      zoom,
+      isRemote
+    );
+
+    // 2. Detailed Vehicle Chassis Body
+    this.drawVehicleChassis(ctx, cfg, zoom);
+
+    ctx.restore();
+
+    // 3. Premium Wheels
+    this.drawWheel(ctx, rearWheelPos.x, rearWheelPos.y, cfg.wheelRadius * zoom, wheelAngle, cfg);
+    this.drawWheel(ctx, frontWheelPos.x, frontWheelPos.y, cfg.wheelRadius * zoom, wheelAngle, cfg);
+  }
+
+  private drawStrut(
+    ctx: CanvasRenderingContext2D,
+    mount: {x: number; y: number},
+    hub: {x: number; y: number},
+    zoom: number,
+    cfg: VehicleConfig
+  ): void {
+    ctx.strokeStyle = '#334155';
+    ctx.lineWidth = Math.max(3, zoom * 0.13);
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.moveTo(mount.x, mount.y);
+    ctx.lineTo(hub.x, hub.y);
+    ctx.stroke();
+
+    // Coilover spring in vehicle accent color
+    ctx.strokeStyle = cfg.accentColor;
+    ctx.lineWidth = Math.max(2, zoom * 0.06);
+    ctx.beginPath();
+    const coils = 5;
+    for (let i = 0; i <= coils; i++) {
+      const t = i / coils;
+      const px = mount.x + (hub.x - mount.x) * t;
+      const py = mount.y + (hub.y - mount.y) * t;
+      const offset = i === 0 || i === coils ? 0 : (i % 2 === 0 ? 1 : -1) * zoom * 0.085;
+      ctx.lineTo(px + offset, py);
+    }
+    ctx.stroke();
+  }
+
+  private drawWheel(
+    ctx: CanvasRenderingContext2D,
+    sx: number,
+    sy: number,
+    r: number,
+    angle: number,
+    cfg: VehicleConfig
+  ): void {
+    ctx.save();
+    ctx.translate(sx, sy);
+
+    // Non-rotating brake caliper detail inside sports/default wheels
+    const isSports = cfg.category === 'sports';
+    const isMonster = cfg.id === 'monster';
+
+    ctx.rotate(angle);
+
+    // Outer tire carcass
+    ctx.fillStyle = '#090D16';
+    ctx.beginPath();
+    ctx.arc(0, 0, r, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Tire sidewall profile ring
+    ctx.strokeStyle = isSports ? '#1E293B' : '#1E293B';
+    ctx.lineWidth = Math.max(1.5, r * 0.08);
+    ctx.beginPath();
+    ctx.arc(0, 0, r * 0.86, 0, Math.PI * 2);
+    ctx.stroke();
+
+    if (!isSports) {
+      // Aggressive off-road tread lugs on SUV/Moto/Monster/Buggy
+      ctx.fillStyle = '#1E293B';
+      const lugs = isMonster ? 12 : 10;
+      for (let i = 0; i < lugs; i++) {
+        const a = (i / lugs) * Math.PI * 2;
+        ctx.save();
+        ctx.rotate(a);
+        ctx.fillRect(r - r * 0.13, -r * 0.09, r * 0.16, r * 0.18);
+        ctx.restore();
+      }
+    }
+
+    // Alloy rim barrel
+    const rimR = isSports ? r * 0.7 : r * 0.58;
+    ctx.fillStyle = isSports ? '#0F172A' : '#1E293B';
+    ctx.beginPath();
+    ctx.arc(0, 0, rimR, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Rim lip
+    ctx.strokeStyle = isSports ? cfg.secondaryColor : cfg.accentColor;
+    ctx.lineWidth = Math.max(1.5, r * 0.07);
+    ctx.beginPath();
+    ctx.arc(0, 0, rimR * 0.94, 0, Math.PI * 2);
+    ctx.stroke();
+
+    // Brake disc & caliper behind spokes
+    ctx.fillStyle = '#475569';
+    ctx.beginPath();
+    ctx.arc(0, 0, rimR * 0.65, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.fillStyle = cfg.caliperColor;
+    ctx.beginPath();
+    ctx.arc(rimR * 0.42, 0, rimR * 0.18, -0.7, 0.7);
+    ctx.fill();
+
+    // Distinct spoke pattern per vehicle style
+    if (cfg.id === 'hyper_wedge') {
+      // Turbine aero-blade spokes
+      ctx.strokeStyle = cfg.accentColor;
+      ctx.lineWidth = Math.max(2, r * 0.09);
+      for (let i = 0; i < 6; i++) {
+        const a = (i / 6) * Math.PI * 2;
+        ctx.beginPath();
+        ctx.moveTo(0, 0);
+        ctx.quadraticCurveTo(
+          Math.cos(a + 0.35) * rimR * 0.55,
+          Math.sin(a + 0.35) * rimR * 0.55,
+          Math.cos(a) * rimR * 0.88,
+          Math.sin(a) * rimR * 0.88
+        );
+        ctx.stroke();
+      }
+    } else if (isSports) {
+      // Y-spoke / multi-spoke forged racing rim
+      ctx.strokeStyle = '#E2E8F0';
+      ctx.lineWidth = Math.max(1.6, r * 0.065);
+      for (let i = 0; i < 5; i++) {
+        const a = (i / 5) * Math.PI * 2;
+        ctx.beginPath();
+        ctx.moveTo(0, 0);
+        ctx.lineTo(Math.cos(a - 0.18) * rimR * 0.9, Math.sin(a - 0.18) * rimR * 0.9);
+        ctx.moveTo(0, 0);
+        ctx.lineTo(Math.cos(a + 0.18) * rimR * 0.9, Math.sin(a + 0.18) * rimR * 0.9);
+        ctx.stroke();
+      }
+    } else {
+      // 6-spoke heavy duty rally / beadlock spokes
+      ctx.strokeStyle = cfg.accentColor;
+      ctx.lineWidth = Math.max(2, r * 0.1);
+      for (let i = 0; i < 3; i++) {
+        const a = (i / 3) * Math.PI;
+        ctx.beginPath();
+        ctx.moveTo(Math.cos(a) * -rimR * 0.86, Math.sin(a) * -rimR * 0.86);
+        ctx.lineTo(Math.cos(a) * rimR * 0.86, Math.sin(a) * rimR * 0.86);
+        ctx.stroke();
+      }
+    }
+
+    // Centerlock hub nut
+    ctx.fillStyle = cfg.bodyColor;
+    ctx.beginPath();
+    ctx.arc(0, 0, rimR * 0.24, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.restore();
+  }
+
+  private drawDriverBodyAndHead(
+    ctx: CanvasRenderingContext2D,
+    cfg: VehicleConfig,
+    drvX: number,
+    drvY: number,
+    headBobY: number,
+    headTilt: number,
+    zoom: number,
+    isRemote = false
+  ): void {
+    // 1. Driver Racing Suit / Orange Tee Torso with Collar
+    const suitMain = isRemote ? '#0284C7' : '#EA580C';
+    const suitTrim = isRemote ? '#0369A1' : '#C2410C';
+    ctx.fillStyle = suitMain;
+    ctx.beginPath();
+    ctx.roundRect(drvX - zoom * 0.24, drvY - zoom * 0.04, zoom * 0.48, zoom * 0.62, zoom * 0.14);
+    ctx.fill();
+
+    // Subtle chest shoulder stripe
+    ctx.fillStyle = suitTrim;
+    ctx.fillRect(drvX - zoom * 0.22, drvY + zoom * 0.05, zoom * 0.44, zoom * 0.07);
+
+    // Natural skin-tone neck connecting body seamlessly into the oval face
+    ctx.fillStyle = '#C99072';
+    ctx.beginPath();
+    ctx.roundRect(
+      drvX - zoom * 0.08,
+      drvY - zoom * 0.25 - headBobY * 0.35,
+      zoom * 0.2,
+      zoom * 0.28,
+      zoom * 0.06
+    );
+    ctx.fill();
+
+    // Crew-neck collar rim around base of neck
+    ctx.strokeStyle = isRemote ? '#075985' : '#9A3412';
+    ctx.lineWidth = Math.max(2, zoom * 0.06);
+    ctx.beginPath();
+    ctx.arc(drvX + zoom * 0.02, drvY - zoom * 0.01, zoom * 0.13, 0.15, Math.PI - 0.15);
+    ctx.stroke();
+
+    // Arm reaching forward to steering wheel / handlebars
+    ctx.strokeStyle = '#C99072';
+    ctx.lineWidth = Math.max(4, zoom * 0.13);
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.moveTo(drvX + zoom * 0.06, drvY + zoom * 0.14);
+    ctx.lineTo(drvX + zoom * 0.5, drvY + zoom * 0.23);
+    ctx.stroke();
+
+    // Sleeve
+    ctx.strokeStyle = suitMain;
+    ctx.lineWidth = Math.max(5, zoom * 0.16);
+    ctx.beginPath();
+    ctx.moveTo(drvX + zoom * 0.04, drvY + zoom * 0.14);
+    ctx.lineTo(drvX + zoom * 0.25, drvY + zoom * 0.19);
+    ctx.stroke();
+
+    // Steering wheel / column
+    ctx.strokeStyle = '#1E293B';
+    ctx.lineWidth = Math.max(2.5, zoom * 0.075);
+    ctx.beginPath();
+    ctx.moveTo(drvX + zoom * 0.45, drvY + zoom * 0.13);
+    ctx.lineTo(drvX + zoom * 0.55, drvY + zoom * 0.35);
+    ctx.stroke();
+
+    // 2. CLEAN OVAL DRIVER FACE (Default AND Camera/Gallery use the exact same oval design,
+    // ZERO black borders, ZERO black side backgrounds, 100% unstretched proportions!)
+    const headCenterX = drvX + zoom * 0.03;
+    const headCenterY = drvY - zoom * 0.36 - headBobY;
+    const ovalRx = zoom * 0.33;
+    const ovalRy = zoom * 0.42;
+
+    ctx.save();
+    ctx.translate(headCenterX, headCenterY);
+    ctx.rotate(headTilt);
+
+    // Clean oval clip path with zero outer black border
+    ctx.beginPath();
+    ctx.ellipse(0, 0, ovalRx, ovalRy, 0, 0, Math.PI * 2);
+    ctx.clip();
+
+    const activeCustomImg = isRemote ? this.remoteDriverImg : this.customDriverImg;
+    const activeCustomLoaded = isRemote ? this.remoteDriverLoaded : this.customDriverLoaded;
+
+    if (activeCustomImg && activeCustomLoaded && activeCustomImg.naturalWidth > 0) {
+      const iw = activeCustomImg.naturalWidth;
+      const ih = activeCustomImg.naturalHeight;
+      // Exact proportional cover scaling (1:1 aspect ratio preserved, never distorted!)
+      const scale = Math.max((ovalRx * 2.04) / iw, (ovalRy * 2.04) / ih);
+      const drawW = iw * scale;
+      const drawH = ih * scale;
+      ctx.drawImage(activeCustomImg, -drawW * 0.5, -drawH * 0.5, drawW, drawH);
+    } else if (
+      this.defaultDriverLoaded &&
+      this.defaultDriverImg &&
+      this.defaultDriverImg.naturalWidth > 0
+    ) {
+      // Sample clean centered face region of driver_front.jpg (0.28..0.72 X, 0.25..0.75 Y)
+      // so zero dark surrounding tiles enter the oval while preserving 100% original face proportions!
+      const iw = this.defaultDriverImg.naturalWidth;
+      const ih = this.defaultDriverImg.naturalHeight;
+      const sx = iw * 0.275;
+      const sy = ih * 0.255;
+      const sw = iw * 0.45;
+      const sh = ih * 0.5;
+      const scale = Math.max((ovalRx * 2.04) / sw, (ovalRy * 2.04) / sh);
+      const drawW = sw * scale;
+      const drawH = sh * scale;
+      ctx.drawImage(
+        this.defaultDriverImg,
+        sx,
+        sy,
+        sw,
+        sh,
+        -drawW * 0.5,
+        -drawH * 0.5,
+        drawW,
+        drawH
+      );
+    } else {
+      ctx.fillStyle = '#C99072';
+      ctx.fillRect(-ovalRx, -ovalRy, ovalRx * 2, ovalRy * 2);
+    }
+
+    ctx.restore();
+
+    // Open-cockpit / roll-bar arch behind/above driver (clean slender silhouette, never blocking face)
+    if (cfg.hasRollCage) {
+      ctx.strokeStyle = cfg.rollCageColor;
+      ctx.lineWidth = Math.max(2.5, zoom * 0.085);
+      ctx.lineJoin = 'round';
+      ctx.beginPath();
+      ctx.moveTo(-cfg.chassisWidth * 0.32 * zoom, -zoom * 0.12);
+      ctx.lineTo(-cfg.chassisWidth * 0.2 * zoom, -zoom * 1.12);
+      ctx.lineTo(cfg.chassisWidth * 0.16 * zoom, -zoom * 1.06);
+      ctx.lineTo(cfg.chassisWidth * 0.28 * zoom, -zoom * 0.18);
+      ctx.stroke();
+    }
+  }
+
+  private drawVehicleChassis(
+    ctx: CanvasRenderingContext2D,
+    cfg: VehicleConfig,
+    zoom: number
+  ): void {
+    const w = cfg.chassisWidth * zoom;
+    const h = cfg.chassisHeight * zoom;
+
+    if (cfg.id === 'bike') {
+      this.drawMotoChassis(ctx, cfg, zoom);
+      return;
+    }
+    if (cfg.id === 'gt_coupe') {
+      this.drawGtCoupeChassis(ctx, cfg, w, h, zoom);
+      return;
+    }
+    if (cfg.id === 'hyper_wedge') {
+      this.drawHyperWedgeChassis(ctx, cfg, w, h, zoom);
+      return;
+    }
+    if (cfg.id === 'proto_lmp') {
+      this.drawProtoLmpChassis(ctx, cfg, w, h, zoom);
+      return;
+    }
+    if (cfg.id === 'buggy') {
+      this.drawBuggyChassis(ctx, cfg, w, h, zoom);
+      return;
+    }
+    if (cfg.id === 'monster') {
+      this.drawMonsterChassis(ctx, cfg, w, h, zoom);
+      return;
+    }
+
+    // DEFAULT VEHICLE: Apex Trailblazer (Modern Twin-Turbo Rally SUV)
+    // Dual chrome exhaust pipes
+    ctx.fillStyle = '#94A3B8';
+    ctx.fillRect(-w * 0.53, h * 0.12, w * 0.1, zoom * 0.09);
+
+    // Lower graphite chassis skirt & armored skid plate
+    ctx.fillStyle = cfg.secondaryColor;
+    ctx.beginPath();
+    ctx.moveTo(-w * 0.48, h * 0.3);
+    ctx.lineTo(-w * 0.46, -h * 0.05);
+    ctx.lineTo(w * 0.46, -h * 0.05);
+    ctx.lineTo(w * 0.51, h * 0.22);
+    ctx.lineTo(w * 0.43, h * 0.34);
+    ctx.closePath();
+    ctx.fill();
+
+    // Sculpted Crimson Pearl SUV body + vented hood + fastback roof rear spoiler
+    ctx.fillStyle = cfg.bodyColor;
+    ctx.strokeStyle = '#0F172A';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(-w * 0.48, h * 0.14);
+    ctx.lineTo(-w * 0.45, -h * 0.42); // Rear bumper/hatch
+    ctx.lineTo(-w * 0.36, -h * 0.56); // Rear roof spoiler tip
+    ctx.lineTo(-w * 0.22, -h * 0.46); // Roof rear
+    ctx.lineTo(w * 0.04, -h * 0.48); // Mid cabin beltline
+    ctx.lineTo(w * 0.14, -h * 0.28); // Windshield base
+    ctx.lineTo(w * 0.34, -h * 0.35); // Hood power dome
+    ctx.lineTo(w * 0.48, -h * 0.2); // Aggressive nose grille
+    ctx.lineTo(w * 0.51, h * 0.12);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+
+    // Gold rally livery diagonal slash & rocker stripe
+    ctx.fillStyle = cfg.accentColor;
+    ctx.beginPath();
+    ctx.moveTo(-w * 0.42, h * 0.02);
+    ctx.lineTo(w * 0.44, -h * 0.08);
+    ctx.lineTo(w * 0.44, h * 0.04);
+    ctx.lineTo(-w * 0.42, h * 0.12);
+    ctx.closePath();
+    ctx.fill();
+
+    // Muscular dark wheel arch flares
+    ctx.fillStyle = '#0F172A';
+    ctx.beginPath();
+    ctx.arc(cfg.rearWheelX * zoom, h * 0.28, zoom * 0.5, Math.PI, 0);
+    ctx.fill();
+    ctx.beginPath();
+    ctx.arc(cfg.frontWheelX * zoom, h * 0.28, zoom * 0.5, Math.PI, 0);
+    ctx.fill();
+
+    // Roof LED trail light pod
+    ctx.fillStyle = '#1E293B';
+    ctx.fillRect(-zoom * 0.08, -zoom * 1.18, zoom * 0.34, zoom * 0.12);
+    ctx.fillStyle = '#FEF08A';
+    ctx.fillRect(zoom * 0.2, -zoom * 1.16, zoom * 0.09, zoom * 0.08);
+
+    // Twin projector LED headlights + glowing amber DRL bar
+    ctx.fillStyle = '#F8FAFC';
+    ctx.beginPath();
+    ctx.roundRect(w * 0.42, -h * 0.2, zoom * 0.22, zoom * 0.11, 3);
+    ctx.fill();
+    ctx.fillStyle = '#FDE047';
+    ctx.beginPath();
+    ctx.arc(w * 0.46, -h * 0.15, zoom * 0.06, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Sleek taillight LED bar
+    ctx.fillStyle = '#FB7185';
+    ctx.fillRect(-w * 0.47, -h * 0.34, zoom * 0.14, zoom * 0.09);
+
+    // Front anodized skid bumper
+    ctx.fillStyle = '#CBD5E1';
+    ctx.beginPath();
+    ctx.roundRect(w * 0.43, h * 0.12, zoom * 0.26, zoom * 0.14, 4);
+    ctx.fill();
+  }
+
+  private drawMotoChassis(ctx: CanvasRenderingContext2D, cfg: VehicleConfig, zoom: number): void {
+    // Inverted golden USD front forks
+    ctx.strokeStyle = '#FBBF24';
+    ctx.lineWidth = Math.max(4, zoom * 0.12);
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.moveTo(cfg.frontWheelX * zoom * 0.62, -zoom * 0.46);
+    ctx.lineTo(cfg.frontWheelX * zoom * 0.94, zoom * 0.06);
+    ctx.stroke();
+
+    // Rear swingarm & trellis frame
+    ctx.strokeStyle = cfg.secondaryColor;
+    ctx.lineWidth = Math.max(4.5, zoom * 0.14);
+    ctx.beginPath();
+    ctx.moveTo(cfg.rearWheelX * zoom * 0.95, zoom * 0.08);
+    ctx.lineTo(-zoom * 0.25, -zoom * 0.12);
+    ctx.lineTo(cfg.frontWheelX * zoom * 0.65, -zoom * 0.4);
+    ctx.stroke();
+
+    // Sculpted futuristic fairing + tail cowl
+    ctx.fillStyle = cfg.bodyColor;
+    ctx.beginPath();
+    ctx.moveTo(-zoom * 0.92, -zoom * 0.34);
+    ctx.lineTo(-zoom * 0.25, -zoom * 0.36);
+    ctx.lineTo(zoom * 0.46, -zoom * 0.5);
+    ctx.lineTo(zoom * 0.72, -zoom * 0.32);
+    ctx.lineTo(zoom * 0.32, -zoom * 0.14);
+    ctx.lineTo(-zoom * 0.55, -zoom * 0.2);
+    ctx.closePath();
+    ctx.fill();
+
+    // Neon accent decal & LED visor headlight
+    ctx.fillStyle = cfg.accentColor;
+    ctx.fillRect(-zoom * 0.45, -zoom * 0.33, zoom * 0.78, zoom * 0.07);
+    ctx.fillStyle = '#E0F2FE';
+    ctx.beginPath();
+    ctx.roundRect(zoom * 0.58, -zoom * 0.43, zoom * 0.18, zoom * 0.1, 3);
+    ctx.fill();
+
+    // Titanium exhaust canister
+    ctx.fillStyle = '#94A3B8';
+    ctx.beginPath();
+    ctx.roundRect(-zoom * 0.88, -zoom * 0.16, zoom * 0.46, zoom * 0.12, 4);
+    ctx.fill();
+  }
+
+  private drawMonsterChassis(
+    ctx: CanvasRenderingContext2D,
+    cfg: VehicleConfig,
+    w: number,
+    h: number,
+    zoom: number
+  ): void {
+    // Tubular lifted lower frame
+    ctx.fillStyle = cfg.secondaryColor;
+    ctx.fillRect(-w * 0.44, h * 0.05, w * 0.88, h * 0.22);
+
+    // Muscular trophy truck shell
+    ctx.fillStyle = cfg.bodyColor;
+    ctx.strokeStyle = '#0F172A';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(-w * 0.48, h * 0.1);
+    ctx.lineTo(-w * 0.46, -h * 0.42);
+    ctx.lineTo(-w * 0.14, -h * 0.42);
+    ctx.lineTo(w * 0.06, -h * 0.54);
+    ctx.lineTo(w * 0.44, -h * 0.36);
+    ctx.lineTo(w * 0.5, h * 0.08);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+
+    // Bold amber racing graphics
+    ctx.fillStyle = cfg.accentColor;
+    ctx.fillRect(-w * 0.44, -h * 0.18, w * 0.9, h * 0.14);
+
+    // Armored front steel bull-bar + LED flood bar
+    ctx.strokeStyle = '#E2E8F0';
+    ctx.lineWidth = Math.max(2.5, zoom * 0.08);
+    ctx.beginPath();
+    ctx.moveTo(w * 0.46, h * 0.14);
+    ctx.lineTo(w * 0.56, -h * 0.08);
+    ctx.lineTo(w * 0.47, -h * 0.28);
+    ctx.stroke();
+
+    ctx.fillStyle = '#FEF08A';
+    ctx.fillRect(w * 0.46, -h * 0.24, zoom * 0.16, zoom * 0.1);
+  }
+
+  private drawBuggyChassis(
+    ctx: CanvasRenderingContext2D,
+    cfg: VehicleConfig,
+    w: number,
+    h: number,
+    zoom: number
+  ): void {
+    // Exposed sidepod belly pan
+    ctx.fillStyle = cfg.bodyColor;
+    ctx.strokeStyle = '#022C22';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(-w * 0.45, h * 0.22);
+    ctx.lineTo(-w * 0.42, -h * 0.35);
+    ctx.lineTo(w * 0.15, -h * 0.38);
+    ctx.lineTo(w * 0.48, -h * 0.15);
+    ctx.lineTo(w * 0.46, h * 0.2);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+
+    // Twin turbo rear wing
+    ctx.fillStyle = cfg.secondaryColor;
+    ctx.fillRect(-w * 0.48, -zoom * 0.9, zoom * 0.12, zoom * 0.65);
+    ctx.fillStyle = cfg.accentColor;
+    ctx.beginPath();
+    ctx.roundRect(-w * 0.56, -zoom * 1.0, zoom * 0.48, zoom * 0.14, 4);
+    ctx.fill();
+
+    // Front twin rally lights
+    ctx.fillStyle = '#FEF08A';
+    ctx.beginPath();
+    ctx.arc(w * 0.46, -h * 0.12, zoom * 0.11, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  // SPORTS CAR 1: Solstice GT-R (Sleek Long-Hood Grand Tourer Coupe)
+  private drawGtCoupeChassis(
+    ctx: CanvasRenderingContext2D,
+    cfg: VehicleConfig,
+    w: number,
+    h: number,
+    zoom: number
+  ): void {
+    // Carbon front splitter, rocker aero skirt & rear diffuser
+    ctx.fillStyle = '#0F172A';
+    ctx.beginPath();
+    ctx.roundRect(-w * 0.51, h * 0.1, w * 1.05, h * 0.18, 4);
+    ctx.fill();
+
+    // Sculpted GT fastback body silhouette
+    ctx.fillStyle = cfg.bodyColor;
+    ctx.strokeStyle = '#0B1120';
+    ctx.lineWidth = 1.8;
+    ctx.beginPath();
+    ctx.moveTo(-w * 0.49, h * 0.12);
+    ctx.lineTo(-w * 0.5, -h * 0.28); // Rear haunch
+    ctx.lineTo(-w * 0.35, -h * 0.44); // Fastback deck
+    ctx.lineTo(-w * 0.12, -h * 0.52); // Roofline peak
+    ctx.lineTo(w * 0.1, -h * 0.34); // Swept windshield base
+    ctx.lineTo(w * 0.44, -h * 0.25); // Long sculpted GT hood
+    ctx.lineTo(w * 0.52, -h * 0.04); // Sharp nose grille
+    ctx.lineTo(w * 0.5, h * 0.14);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+
+    // Champagne silver twin racing beltline & side vent
+    ctx.fillStyle = cfg.secondaryColor;
+    ctx.beginPath();
+    ctx.moveTo(-w * 0.46, -h * 0.08);
+    ctx.lineTo(w * 0.46, -h * 0.12);
+    ctx.lineTo(w * 0.46, -h * 0.02);
+    ctx.lineTo(-w * 0.46, h * 0.03);
+    ctx.closePath();
+    ctx.fill();
+
+    // Tinted coupe rear quarter glass
+    ctx.fillStyle = '#020617';
+    ctx.beginPath();
+    ctx.moveTo(-w * 0.28, -h * 0.38);
+    ctx.lineTo(-w * 0.08, -h * 0.48);
+    ctx.lineTo(w * 0.05, -h * 0.35);
+    ctx.closePath();
+    ctx.fill();
+
+    // Swan-neck carbon rear GT wing
+    ctx.fillStyle = '#0F172A';
+    ctx.fillRect(-w * 0.46, -h * 0.84, zoom * 0.09, h * 0.56);
+    ctx.fillStyle = cfg.accentColor;
+    ctx.beginPath();
+    ctx.moveTo(-w * 0.56, -h * 0.88);
+    ctx.lineTo(-w * 0.32, -h * 0.8);
+    ctx.lineTo(-w * 0.35, -h * 0.94);
+    ctx.lineTo(-w * 0.58, -h * 0.96);
+    ctx.closePath();
+    ctx.fill();
+
+    // Razor cyan-white LED blade headlights + crimson taillight
+    ctx.fillStyle = '#E0F2FE';
+    ctx.beginPath();
+    ctx.moveTo(w * 0.38, -h * 0.2);
+    ctx.lineTo(w * 0.51, -h * 0.1);
+    ctx.lineTo(w * 0.42, -h * 0.06);
+    ctx.closePath();
+    ctx.fill();
+
+    ctx.fillStyle = '#F43F5E';
+    ctx.fillRect(-w * 0.5, -h * 0.24, zoom * 0.16, zoom * 0.08);
+  }
+
+  // SPORTS CAR 2: Phantom V12 (Futuristic Mid-Engine Wedge Supercar)
+  private drawHyperWedgeChassis(
+    ctx: CanvasRenderingContext2D,
+    cfg: VehicleConfig,
+    w: number,
+    h: number,
+    zoom: number
+  ): void {
+    // Low carbon aero undertray & aggressive front aero canard + rear diffuser
+    ctx.fillStyle = '#09090B';
+    ctx.beginPath();
+    ctx.moveTo(-w * 0.52, h * 0.18);
+    ctx.lineTo(-w * 0.44, -h * 0.06);
+    ctx.lineTo(w * 0.55, h * 0.04);
+    ctx.lineTo(w * 0.53, h * 0.18);
+    ctx.closePath();
+    ctx.fill();
+
+    // Dramatic low-nose wedge hypercar body
+    ctx.fillStyle = cfg.bodyColor;
+    ctx.strokeStyle = '#09090B';
+    ctx.lineWidth = 1.8;
+    ctx.beginPath();
+    ctx.moveTo(-w * 0.5, h * 0.06);
+    ctx.lineTo(-w * 0.48, -h * 0.38); // Aggressive rear deck
+    ctx.lineTo(-w * 0.15, -h * 0.44); // Mid-engine cover
+    ctx.lineTo(w * 0.06, -h * 0.52); // Forward-set fighter canopy peak
+    ctx.lineTo(w * 0.28, -h * 0.26); // Low swept wedge hood
+    ctx.lineTo(w * 0.54, -h * 0.04); // Razor front nose tip
+    ctx.lineTo(w * 0.49, h * 0.1);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+
+    // Sculpted satin-black scissor side air intake blade
+    ctx.fillStyle = cfg.secondaryColor;
+    ctx.beginPath();
+    ctx.moveTo(-w * 0.26, -h * 0.24);
+    ctx.lineTo(w * 0.02, -h * 0.14);
+    ctx.lineTo(-w * 0.04, h * 0.08);
+    ctx.lineTo(-w * 0.3, h * 0.04);
+    ctx.closePath();
+    ctx.fill();
+
+    // Electric yellow aero pinstripe along wedge shoulder
+    ctx.fillStyle = cfg.accentColor;
+    ctx.fillRect(-w * 0.44, -h * 0.34, w * 0.32, zoom * 0.055);
+
+    // Flying-buttress twin-element active rear wing
+    ctx.fillStyle = '#09090B';
+    ctx.fillRect(-w * 0.48, -h * 0.82, zoom * 0.1, h * 0.46);
+    ctx.fillStyle = cfg.bodyColor;
+    ctx.beginPath();
+    ctx.roundRect(-w * 0.58, -h * 0.92, zoom * 0.56, zoom * 0.12, 3);
+    ctx.fill();
+
+    // Glowing plasma exhaust & sharp amber LED fang headlight
+    ctx.fillStyle = '#38BDF8';
+    ctx.beginPath();
+    ctx.arc(-w * 0.52, -h * 0.02, zoom * 0.07, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.fillStyle = '#FEF08A';
+    ctx.beginPath();
+    ctx.moveTo(w * 0.34, -h * 0.22);
+    ctx.lineTo(w * 0.52, -h * 0.07);
+    ctx.lineTo(w * 0.44, -h * 0.04);
+    ctx.closePath();
+    ctx.fill();
+  }
+
+  // SPORTS CAR 3: Aether LeMans (Futuristic Hyper-Prototype Endurance Racer)
+  private drawProtoLmpChassis(
+    ctx: CanvasRenderingContext2D,
+    cfg: VehicleConfig,
+    w: number,
+    h: number,
+    zoom: number
+  ): void {
+    // Ground-effect carbon floor & splitter
+    ctx.fillStyle = '#0F172A';
+    ctx.beginPath();
+    ctx.roundRect(-w * 0.52, h * 0.08, w * 1.07, h * 0.18, 4);
+    ctx.fill();
+
+    // Sweeping LMP wheel-pod fenders + central dorsal aero shark-fin
+    ctx.fillStyle = cfg.secondaryColor;
+    ctx.strokeStyle = '#0F172A';
+    ctx.lineWidth = 1.8;
+    ctx.beginPath();
+    ctx.moveTo(-w * 0.5, h * 0.08);
+    ctx.lineTo(-w * 0.49, -h * 0.46); // Rear LMP wheel pod
+    ctx.lineTo(-w * 0.28, -h * 0.62); // Central dorsal shark fin
+    ctx.lineTo(-w * 0.05, -h * 0.56); // Teardrop cockpit spine
+    ctx.lineTo(w * 0.12, -h * 0.24); // Low nose tunnel
+    ctx.lineTo(w * 0.28, -h * 0.42); // Sculpted front LMP fender crest
+    ctx.lineTo(w * 0.52, -h * 0.26);
+    ctx.lineTo(w * 0.54, h * 0.08);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+
+    // Electric Teal lower aero sidepods
+    ctx.fillStyle = cfg.bodyColor;
+    ctx.beginPath();
+    ctx.moveTo(-w * 0.46, h * 0.08);
+    ctx.lineTo(-w * 0.44, -h * 0.26);
+    ctx.lineTo(w * 0.48, -h * 0.22);
+    ctx.lineTo(w * 0.51, h * 0.08);
+    ctx.closePath();
+    ctx.fill();
+
+    // Neon Lime signature prototype racing stripes
+    ctx.fillStyle = cfg.accentColor;
+    ctx.fillRect(-w * 0.44, -h * 0.14, w * 0.92, zoom * 0.065);
+
+    // Massive dual-plane endurance rear wing
+    ctx.fillStyle = '#0F172A';
+    ctx.fillRect(-w * 0.48, -h * 0.98, zoom * 0.1, h * 0.56);
+    ctx.fillStyle = cfg.bodyColor;
+    ctx.fillRect(-w * 0.58, -h * 1.04, zoom * 0.62, zoom * 0.14);
+    ctx.fillStyle = cfg.accentColor;
+    ctx.fillRect(-w * 0.58, -h * 0.9, zoom * 0.56, zoom * 0.055);
+
+    // Matrix laser headlamps + rear endurance rain light
+    ctx.fillStyle = '#ECFEFF';
+    ctx.fillRect(w * 0.41, -h * 0.26, zoom * 0.2, zoom * 0.09);
+    ctx.fillStyle = '#A3E635';
+    ctx.fillRect(w * 0.43, -h * 0.15, zoom * 0.18, zoom * 0.05);
+    ctx.fillStyle = '#EF4444';
+    ctx.fillRect(-w * 0.52, -h * 0.24, zoom * 0.1, zoom * 0.18);
+  }
+}

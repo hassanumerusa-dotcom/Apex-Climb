@@ -1,0 +1,8 @@
+{
+  "name": "Remix Custom Face Hill Racer",
+  "description": "A high-performance 2D physics racing game featuring a custom driver, unlockable vehicles, and challenging terrain for Android.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}
