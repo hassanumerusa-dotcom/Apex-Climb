@@ -153,6 +153,9 @@ export class GameRenderer {
     // 4. Terrain Fill & Top Crust
     this.drawTerrain(ctx, width, height, sim, minWorldX, maxWorldX, worldToScreenX, worldToScreenY);
 
+    // 4B. Hidden Secret Coin Vault Chamber & Golden Altar (Single-Player Stage 1)
+    this.drawSecretVault(ctx, sim, minWorldX, worldToScreenX, worldToScreenY, zoom, timeSec);
+
     // 5. Distance Milestones & Personal Best Flag
     this.drawMilestones(ctx, sim, minWorldX, maxWorldX, worldToScreenX, worldToScreenY, zoom);
 
@@ -180,9 +183,15 @@ export class GameRenderer {
     // 7B. Local Vehicle + Suspension + Clean Oval Driver Face (full 1.0 opacity)
     this.drawVehicle(ctx, sim, worldToScreenX, worldToScreenY, zoom, timeSec);
 
-    // 7C. Screen-space speed streaks during Nitro Boost
-    if (sim.isNitroActive) {
-      this.drawNitroSpeedStreaks(ctx, width, height, timeSec, sim.nitroActiveTimer);
+    // 7C. Screen-space speed streaks during Nitro Boost or Mach Sonic Boom
+    if (sim.isNitroActive || (sim.vehicleCfg.canFly && sim.isAbilityActive)) {
+      this.drawNitroSpeedStreaks(
+        ctx,
+        width,
+        height,
+        timeSec,
+        Math.max(sim.nitroActiveTimer, sim.abilityActiveTimer)
+      );
     }
 
     // 8. Pooled Particles
@@ -632,7 +641,12 @@ export class GameRenderer {
         true,
         timeSec,
         Boolean(remote.nitroActive),
-        Boolean(remote.abilityActive)
+        Boolean(remote.abilityActive),
+        Boolean(remote.jetFlying),
+        remote.jetYaw ?? 1,
+        remote.sonicWave ?? 0,
+        Boolean(remote.flareActive),
+        false
       );
 
       ctx.save();
@@ -688,7 +702,12 @@ export class GameRenderer {
       false,
       timeSec,
       sim.isNitroActive,
-      sim.isAbilityActive
+      sim.isAbilityActive,
+      sim.isFlying,
+      sim.jetYawVisual,
+      sim.sonicWaveRadius,
+      sim.isFlareActive,
+      sim.isVtolMagnetActive
     );
   }
 
@@ -801,13 +820,65 @@ export class GameRenderer {
     isRemote: boolean,
     timeSec: number,
     nitroActive = false,
-    abilityActive = false
+    abilityActive = false,
+    jetFlying = false,
+    jetYaw = 1,
+    sonicWave = 0,
+    flareActive = false,
+    vtolActive = false
   ): void {
     const cosT = Math.cos(theta);
     const sinT = Math.sin(theta);
 
     const cx = worldToScreenX(x);
     const cy = worldToScreenY(y);
+
+    if (cfg.visualStyle === 'private_jet') {
+      // Mach Sonic Boom expanding shockwave ring in world space
+      if (sonicWave > 0) {
+        const waveAlpha = Math.max(0, 1 - sonicWave / 14);
+        ctx.save();
+        ctx.strokeStyle = `rgba(56, 189, 248, ${waveAlpha * 0.85})`;
+        ctx.lineWidth = Math.max(2, zoom * 0.14);
+        ctx.beginPath();
+        ctx.arc(cx, cy, sonicWave * zoom, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.strokeStyle = `rgba(255, 255, 255, ${waveAlpha * 0.65})`;
+        ctx.lineWidth = Math.max(1.5, zoom * 0.06);
+        ctx.beginPath();
+        ctx.arc(cx, cy, Math.max(4, (sonicWave - 0.6) * zoom), 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.restore();
+      }
+
+      const yawScale = Math.abs(jetYaw) < 0.08 ? (jetYaw >= 0 ? 0.08 : -0.08) : jetYaw;
+      ctx.save();
+      ctx.translate(cx, cy);
+      ctx.scale(yawScale, 1);
+      ctx.rotate(-theta);
+
+      if (vtolActive || abilityActive || flareActive) {
+        this.drawJetEffects(ctx, cfg, zoom, timeSec, jetFlying, vtolActive, flareActive, abilityActive);
+      }
+
+      this.drawPrivateJetChassis(
+        ctx,
+        cfg,
+        zoom,
+        timeSec,
+        jetFlying,
+        rearComp,
+        frontComp,
+        wheelAngle,
+        headBobOffset,
+        headTiltOffset,
+        isRemote,
+        abilityActive
+      );
+
+      ctx.restore();
+      return;
+    }
 
     const toScreen = (lx: number, lyUp: number) => {
       const wx = x + lx * cosT - lyUp * sinT;
@@ -1314,9 +1385,6 @@ export class GameRenderer {
       case 'moto':
         this.drawMotoChassis(ctx, cfg, zoom);
         return;
-      case 'gt_coupe':
-        this.drawGtCoupeChassis(ctx, cfg, w, h, zoom);
-        return;
       case 'hyper_wedge':
         this.drawHyperWedgeChassis(ctx, cfg, w, h, zoom);
         return;
@@ -1347,9 +1415,6 @@ export class GameRenderer {
       case 'hatch':
         this.drawHatchChassis(ctx, cfg, w, h, zoom);
         return;
-      case 'baja':
-        this.drawBajaChassis(ctx, cfg, w, h, zoom);
-        return;
       case 'snowcat':
         this.drawSnowcatChassis(ctx, cfg, w, h, zoom);
         return;
@@ -1359,14 +1424,8 @@ export class GameRenderer {
       case 'muscle':
         this.drawMuscleChassis(ctx, cfg, w, h, zoom);
         return;
-      case 'spyder':
-        this.drawSpyderChassis(ctx, cfg, w, h, zoom);
-        return;
       case 'cyber':
         this.drawCyberChassis(ctx, cfg, w, h, zoom);
-        return;
-      case 'hyper_exotic':
-        this.drawHyperExoticChassis(ctx, cfg, w, h, zoom);
         return;
       case 'plane_car':
         this.drawPlaneCarChassis(ctx, cfg, w, h, zoom, timeSec);
@@ -2327,5 +2386,387 @@ export class GameRenderer {
       ctx.arc(i * (w * 0.13), 0, zoom * 0.065, 0, Math.PI * 2);
       ctx.fill();
     }
+  }
+
+  private drawSecretVault(
+    ctx: CanvasRenderingContext2D,
+    sim: GameSimulation,
+    minWorldX: number,
+    worldToScreenX: (x: number) => number,
+    worldToScreenY: (y: number) => number,
+    zoom: number,
+    timeSec: number
+  ): void {
+    if (!sim.allowSecretVault) return;
+
+    // Subtle golden seal shimmer on the rear wall while holding Brake + Gas
+    if (!sim.terrain.secretVaultOpen && sim.secretHoldTimer > 0.25 && minWorldX < -5) {
+      const sx = worldToScreenX(-10.2);
+      const sy = worldToScreenY(1.4);
+      const ratio = Math.min(1, sim.secretHoldTimer / 1.85);
+      ctx.save();
+      ctx.strokeStyle = `rgba(253, 224, 71, ${0.35 + ratio * 0.65})`;
+      ctx.lineWidth = Math.max(2, zoom * 0.09);
+      ctx.beginPath();
+      ctx.moveTo(sx, sy + zoom * 1.1);
+      ctx.lineTo(sx - zoom * 0.4, sy);
+      ctx.lineTo(sx + zoom * 0.2, sy - zoom * 1.1);
+      ctx.stroke();
+      ctx.restore();
+      return;
+    }
+
+    if (!sim.terrain.secretVaultOpen || minWorldX > -6) return;
+
+    // Hidden Golden Vault Chamber & Coin Altar at x = -22m
+    const altarX = worldToScreenX(-22);
+    const altarY = worldToScreenY(sim.terrain.getHeight(-22));
+    const pulse = 0.86 + 0.14 * Math.sin(timeSec * 4.5);
+
+    ctx.save();
+    // Chamber radial vault illumination
+    const glow = ctx.createRadialGradient(
+      altarX,
+      altarY - zoom * 1.6,
+      zoom * 0.5,
+      altarX,
+      altarY - zoom * 1.2,
+      zoom * 6.5
+    );
+    glow.addColorStop(0, 'rgba(250, 204, 21, 0.36)');
+    glow.addColorStop(0.6, 'rgba(245, 158, 11, 0.12)');
+    glow.addColorStop(1, 'rgba(15, 23, 42, 0)');
+    ctx.fillStyle = glow;
+    ctx.beginPath();
+    ctx.arc(altarX, altarY - zoom * 1.2, zoom * 6.5, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Stone Gate Pillars at passage entrance x = -11m
+    const gateX = worldToScreenX(-11);
+    const gateY = worldToScreenY(sim.terrain.getHeight(-11));
+    ctx.fillStyle = '#334155';
+    ctx.strokeStyle = '#F59E0B';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.roundRect(gateX - zoom * 0.45, gateY - zoom * 3.1, zoom * 0.9, zoom * 3.15, 4);
+    ctx.fill();
+    ctx.stroke();
+
+    // Golden Altar Pedestal
+    ctx.fillStyle = '#1E293B';
+    ctx.strokeStyle = '#FACC15';
+    ctx.lineWidth = Math.max(2, zoom * 0.08);
+    ctx.beginPath();
+    ctx.roundRect(altarX - zoom * 1.35, altarY - zoom * 0.85, zoom * 2.7, zoom * 0.9, 6);
+    ctx.fill();
+    ctx.stroke();
+
+    // Hovering giant 24K Sovereign Coin Crown above Altar
+    const coinY = altarY - zoom * (1.75 + 0.18 * Math.sin(timeSec * 3.4));
+    ctx.fillStyle = '#FACC15';
+    ctx.strokeStyle = '#FEF08A';
+    ctx.lineWidth = Math.max(2.5, zoom * 0.09);
+    ctx.beginPath();
+    ctx.arc(altarX, coinY, zoom * 0.72 * pulse, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.fillStyle = '#78350F';
+    ctx.font = `900 ${Math.round(Math.max(14, zoom * 0.65))}px Outfit, sans-serif`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText('$', altarX, coinY + 1);
+
+    ctx.font = `800 ${Math.round(Math.max(11, zoom * 0.34))}px Outfit, sans-serif`;
+    ctx.fillStyle = '#FEF08A';
+    ctx.fillText('SECRET COIN VAULT', altarX, altarY - zoom * 2.9);
+    ctx.restore();
+  }
+
+  private drawJetEffects(
+    ctx: CanvasRenderingContext2D,
+    cfg: VehicleConfig,
+    zoom: number,
+    timeSec: number,
+    jetFlying: boolean,
+    vtolActive: boolean,
+    flareActive: boolean,
+    abilityActive: boolean
+  ): void {
+    const w = cfg.chassisWidth * zoom;
+    const pulse = 0.84 + 0.16 * Math.sin(timeSec * 14);
+    ctx.save();
+
+    if (vtolActive) {
+      ctx.strokeStyle = `rgba(250, 204, 21, ${0.7 * pulse})`;
+      ctx.lineWidth = Math.max(2.5, zoom * 0.09);
+      ctx.beginPath();
+      ctx.ellipse(0, zoom * 0.45, w * 0.56 * pulse, zoom * 0.28, 0, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+
+    if (flareActive) {
+      for (let i = 0; i < 6; i++) {
+        const ang = (i / 6) * Math.PI * 2 + timeSec * 5;
+        const fx = -w * 0.15 + Math.cos(ang) * zoom * 1.1;
+        const fy = zoom * 0.25 + Math.sin(ang) * zoom * 0.65;
+        ctx.fillStyle = i % 2 === 0 ? '#FDE047' : '#FB7185';
+        ctx.beginPath();
+        ctx.arc(fx, fy, zoom * 0.12, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+
+    if (abilityActive && !vtolActive && !flareActive) {
+      // Mach vapor condensation cone around nose/wings
+      ctx.strokeStyle = 'rgba(186, 230, 253, 0.72)';
+      ctx.lineWidth = Math.max(2, zoom * 0.08);
+      ctx.beginPath();
+      ctx.moveTo(w * 0.52, -zoom * 0.04);
+      ctx.lineTo(-w * 0.15, -zoom * 1.15);
+      ctx.moveTo(w * 0.52, -zoom * 0.04);
+      ctx.lineTo(-w * 0.15, zoom * 0.95);
+      ctx.stroke();
+    }
+
+    if (jetFlying) {
+      // Subtle swept wingtip aerodynamic contrail ribbons
+      ctx.strokeStyle = 'rgba(224, 242, 254, 0.35)';
+      ctx.lineWidth = Math.max(1.5, zoom * 0.05);
+      ctx.beginPath();
+      ctx.moveTo(-w * 0.25, -zoom * 0.26);
+      ctx.lineTo(-w * 0.95, -zoom * 0.32);
+      ctx.stroke();
+    }
+
+    ctx.restore();
+  }
+
+  private drawPrivateJetChassis(
+    ctx: CanvasRenderingContext2D,
+    cfg: VehicleConfig,
+    zoom: number,
+    timeSec: number,
+    jetFlying: boolean,
+    rearComp: number,
+    frontComp: number,
+    wheelAngle: number,
+    headBobOffset: number,
+    headTiltOffset: number,
+    isRemote: boolean,
+    abilityActive: boolean
+  ): void {
+    const w = cfg.chassisWidth * zoom;
+    const h = cfg.chassisHeight * zoom;
+
+    // 1. Retractable Landing Gear (extends firmly to terrain when driving/landing, tucks cleanly in flight)
+    const gearDeploy = jetFlying ? 0.22 : 1.0;
+    const drawGearUnit = (lx: number, comp: number) => {
+      const mountX = lx * zoom;
+      const mountY = zoom * 0.22;
+      const fullDrop = (cfg.wheelRestY - comp) * zoom;
+      const wheelY = mountY + (fullDrop - mountY) * gearDeploy;
+      if (gearDeploy > 0.3) {
+        // Metallic aviation oleo strut + scissor torque link
+        ctx.strokeStyle = '#94A3B8';
+        ctx.lineWidth = Math.max(3, zoom * 0.11);
+        ctx.lineCap = 'round';
+        ctx.beginPath();
+        ctx.moveTo(mountX, mountY);
+        ctx.lineTo(mountX, wheelY);
+        ctx.stroke();
+
+        ctx.strokeStyle = '#E2E8F0';
+        ctx.lineWidth = Math.max(1.8, zoom * 0.05);
+        ctx.beginPath();
+        ctx.moveTo(mountX, mountY + zoom * 0.1);
+        ctx.lineTo(mountX - zoom * 0.12, (mountY + wheelY) * 0.5);
+        ctx.lineTo(mountX, wheelY - zoom * 0.06);
+        ctx.stroke();
+      }
+      // Aviation radial wheel (tucked into belly bay when gearDeploy < 0.35)
+      if (gearDeploy > 0.2) {
+        this.drawWheel(
+          ctx,
+          mountX,
+          wheelY,
+          cfg.wheelRadius * zoom * (jetFlying ? 0.72 : 1.0),
+          wheelAngle,
+          cfg
+        );
+      }
+    };
+
+    drawGearUnit(cfg.rearWheelX, rearComp);
+    drawGearUnit(cfg.frontWheelX, frontComp);
+
+    // 2. Twin Rear-Mounted Turbofan Engine Nacelle + Dynamic Afterburner Jet Flame
+    const engX = -w * 0.28;
+    const engY = -h * 0.42;
+    if (jetFlying || abilityActive) {
+      const flicker = 0.85 + 0.3 * Math.sin(timeSec * 42);
+      const flameLen = zoom * (abilityActive ? 1.85 : 1.1) * flicker;
+      const fGrad = ctx.createLinearGradient(engX - w * 0.14, engY, engX - w * 0.14 - flameLen, engY);
+      fGrad.addColorStop(0, '#FFFFFF');
+      fGrad.addColorStop(0.28, abilityActive ? '#38BDF8' : '#FACC15');
+      fGrad.addColorStop(0.7, abilityActive ? '#0EA5E9' : '#F97316');
+      fGrad.addColorStop(1, 'rgba(249, 115, 22, 0)');
+      ctx.fillStyle = fGrad;
+      ctx.beginPath();
+      ctx.moveTo(engX - w * 0.14, engY - zoom * 0.17);
+      ctx.lineTo(engX - w * 0.14 - flameLen, engY);
+      ctx.lineTo(engX - w * 0.14, engY + zoom * 0.17);
+      ctx.closePath();
+      ctx.fill();
+    }
+
+    // 3. Tall Swept Vertical Stabilizer & T-Tail Horizontal Plane
+    ctx.fillStyle = '#0F172A';
+    ctx.strokeStyle = '#334155';
+    ctx.lineWidth = 1.6;
+    ctx.beginPath();
+    ctx.moveTo(-w * 0.28, -h * 0.28);
+    ctx.lineTo(-w * 0.48, -h * 1.52);
+    ctx.lineTo(-w * 0.54, -h * 1.52);
+    ctx.lineTo(-w * 0.45, -h * 0.26);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+
+    // Gold Sovereign diagonal fin stripe + T-tail horizontal stabilizer cap
+    ctx.fillStyle = cfg.accentColor;
+    ctx.beginPath();
+    ctx.moveTo(-w * 0.34, -h * 0.48);
+    ctx.lineTo(-w * 0.46, -h * 1.44);
+    ctx.lineTo(-w * 0.5, -h * 1.44);
+    ctx.lineTo(-w * 0.4, -h * 0.48);
+    ctx.closePath();
+    ctx.fill();
+
+    ctx.fillStyle = '#F8FAFC';
+    ctx.beginPath();
+    ctx.roundRect(-w * 0.56, -h * 1.58, w * 0.2, zoom * 0.11, 3);
+    ctx.fill();
+
+    // 4. Pressurized Pearl-White Luxury Jet Fuselage & Radome Nose
+    const bodyGrad = ctx.createLinearGradient(0, -h * 0.55, 0, h * 0.35);
+    bodyGrad.addColorStop(0, '#FFFFFF');
+    bodyGrad.addColorStop(0.58, '#F1F5F9');
+    bodyGrad.addColorStop(1, '#94A3B8');
+    ctx.fillStyle = bodyGrad;
+    ctx.strokeStyle = '#0F172A';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(-w * 0.46, -h * 0.12); // Tail cone
+    ctx.lineTo(-w * 0.26, -h * 0.48); // Aft upper deck
+    ctx.lineTo(w * 0.16, -h * 0.48); // Cabin ceiling
+    ctx.quadraticCurveTo(w * 0.32, -h * 0.44, w * 0.41, -h * 0.22); // Cockpit brow
+    ctx.quadraticCurveTo(w * 0.56, -h * 0.04, w * 0.55, h * 0.12); // Sleek aerodynamic radome nose
+    ctx.quadraticCurveTo(w * 0.45, h * 0.28, w * 0.25, h * 0.3); // Lower chin
+    ctx.lineTo(-w * 0.24, h * 0.28); // Flat belly pan
+    ctx.lineTo(-w * 0.48, h * 0.02); // Tail upsweep
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+
+    // Deep Navy + Metallic Gold Signature Cheatline along Fuselage
+    ctx.fillStyle = '#0F172A';
+    ctx.beginPath();
+    ctx.moveTo(-w * 0.42, -h * 0.04);
+    ctx.lineTo(w * 0.43, h * 0.02);
+    ctx.lineTo(w * 0.41, h * 0.12);
+    ctx.lineTo(-w * 0.41, h * 0.06);
+    ctx.closePath();
+    ctx.fill();
+
+    ctx.fillStyle = cfg.accentColor;
+    ctx.fillRect(-w * 0.36, -h * 0.07, w * 0.72, zoom * 0.055);
+
+    // 5. Cockpit Pilot Head visible inside Wraparound Canopy Window
+    const drvX = cfg.driverOffsetX * zoom;
+    const drvY = cfg.driverOffsetY * zoom;
+    ctx.save();
+    ctx.beginPath();
+    ctx.moveTo(w * 0.18, -h * 0.4);
+    ctx.lineTo(w * 0.37, -h * 0.26);
+    ctx.lineTo(w * 0.39, -h * 0.06);
+    ctx.lineTo(w * 0.16, -h * 0.08);
+    ctx.closePath();
+    ctx.fillStyle = '#0B1324';
+    ctx.fill();
+    ctx.clip();
+    this.drawDriverBodyAndHead(
+      ctx,
+      {...cfg, hasRollCage: false},
+      drvX,
+      drvY,
+      headBobOffset * zoom * 0.65,
+      headTiltOffset * 0.7,
+      zoom * 0.78,
+      isRemote
+    );
+    ctx.restore();
+
+    // Cockpit window metallic frame + specular glint
+    ctx.strokeStyle = '#94A3B8';
+    ctx.lineWidth = Math.max(1.5, zoom * 0.05);
+    ctx.beginPath();
+    ctx.moveTo(w * 0.18, -h * 0.4);
+    ctx.lineTo(w * 0.37, -h * 0.26);
+    ctx.lineTo(w * 0.39, -h * 0.06);
+    ctx.lineTo(w * 0.16, -h * 0.08);
+    ctx.closePath();
+    ctx.stroke();
+
+    // 6. Illuminated VIP Oval Cabin Windows
+    for (let i = 0; i < 5; i++) {
+      const wx = -w * 0.18 + i * (w * 0.072);
+      const wy = -h * 0.22;
+      ctx.fillStyle = '#0F172A';
+      ctx.beginPath();
+      ctx.ellipse(wx, wy, zoom * 0.09, zoom * 0.115, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#FEF08A';
+      ctx.globalAlpha = 0.72;
+      ctx.beginPath();
+      ctx.ellipse(wx, wy + zoom * 0.015, zoom * 0.06, zoom * 0.08, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.globalAlpha = 1;
+    }
+
+    // 7. Rear Titanium Turbofan Engine Pod (foreground side)
+    ctx.fillStyle = '#1E293B';
+    ctx.strokeStyle = '#94A3B8';
+    ctx.lineWidth = 1.8;
+    ctx.beginPath();
+    ctx.roundRect(engX - w * 0.14, engY - zoom * 0.18, w * 0.26, zoom * 0.36, zoom * 0.1);
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = '#E2E8F0';
+    ctx.fillRect(engX + w * 0.09, engY - zoom * 0.16, zoom * 0.08, zoom * 0.32);
+
+    // 8. Swept Delta Main Wing + Gold-Tipped Blended Winglet + Navigation Strobe Light
+    ctx.fillStyle = '#E2E8F0';
+    ctx.strokeStyle = '#0F172A';
+    ctx.lineWidth = 1.8;
+    ctx.beginPath();
+    ctx.moveTo(-w * 0.12, h * 0.08);
+    ctx.lineTo(-w * 0.28, -h * 0.22); // Swept tip trailing edge
+    ctx.lineTo(-w * 0.34, -h * 0.52); // Upturned winglet peak
+    ctx.lineTo(-w * 0.24, -h * 0.18);
+    ctx.lineTo(w * 0.08, h * 0.14); // Wing root leading edge
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.fillStyle = cfg.accentColor;
+    ctx.fillRect(-w * 0.33, -h * 0.5, zoom * 0.14, zoom * 0.12);
+
+    // Pulsing Wingtip Strobe Beacon
+    const strobeOn = Math.sin(timeSec * 9) > 0.3;
+    ctx.fillStyle = strobeOn ? '#22C55E' : '#86EFAC';
+    ctx.beginPath();
+    ctx.arc(-w * 0.31, -h * 0.53, zoom * (strobeOn ? 0.09 : 0.055), 0, Math.PI * 2);
+    ctx.fill();
   }
 }

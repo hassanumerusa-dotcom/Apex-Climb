@@ -1,6 +1,5 @@
 import React from 'react';
 import {
-  Bot,
   Car,
   Map,
   Play,
@@ -10,7 +9,7 @@ import {
   Volume2,
   VolumeX,
 } from 'lucide-react';
-import {DEFAULT_VEHICLE_ID, TRACKS, VEHICLES} from '../game/data';
+import {DEFAULT_VEHICLE_ID, TRACKS, VEHICLE_ORDER, VEHICLES} from '../game/data';
 import {SaveData} from '../game/types';
 
 interface TitleScreenProps {
@@ -23,7 +22,6 @@ interface TitleScreenProps {
   onOpenGarage: () => void;
   onOpenSettings: () => void;
   onToggleMute: () => void;
-  onToggleBotMode: () => void;
 }
 
 export const TitleScreen: React.FC<TitleScreenProps> = ({
@@ -36,7 +34,6 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
   onOpenGarage,
   onOpenSettings,
   onToggleMute,
-  onToggleBotMode,
 }) => {
   const vehicle = VEHICLES[save.selectedVehicle] ?? VEHICLES[DEFAULT_VEHICLE_ID];
   const track = TRACKS[save.selectedTrack] ?? TRACKS.countryside;
@@ -60,28 +57,6 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
         </div>
 
         <div className="flex items-center gap-2">
-          <button
-            type="button"
-            onClick={onToggleBotMode}
-            className={`h-11 px-3.5 rounded-xl border font-extrabold text-xs inline-flex items-center gap-2 whitespace-nowrap transition-colors ${
-              save.botMode
-                ? 'bg-amber-400 border-amber-200 text-slate-950'
-                : 'bg-slate-950/75 border-white/20 text-white hover:bg-slate-900'
-            }`}
-          >
-            {save.botMode ? (
-              <>
-                <Bot className="w-4 h-4 shrink-0" />
-                <span>Bot Mode</span>
-              </>
-            ) : (
-              <>
-                <UserRound className="w-4 h-4 text-sky-400 shrink-0" />
-                <span>Human Mode</span>
-              </>
-            )}
-          </button>
-
           <button
             type="button"
             onClick={onToggleMute}
@@ -167,7 +142,7 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
               className="inline-flex items-center gap-2 px-4 py-3 rounded-xl bg-slate-900/90 border border-white/20 text-white font-bold text-sm hover:bg-slate-800 active:scale-95 transition-transform whitespace-nowrap"
             >
               <Car className="w-4 h-4 text-amber-400" />
-              Garage (37 Vehicles)
+              Garage ({VEHICLE_ORDER.length} Vehicles)
             </button>
 
             <button
@@ -217,7 +192,7 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
 
       {/* Single Flat Control-Hint Line */}
       <div className="text-xs sm:text-sm font-medium text-slate-300">
-        Gas: D / → · Brake: A / ← · Nitro: N / Space · Ability: E · Pause: Esc
+        Gas: D / → · Brake: A / ← · Nitro: N · Ability: E · Jet Takeoff/Fly: F / W / S · Pause: Esc
       </div>
     </div>
   );

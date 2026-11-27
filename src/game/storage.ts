@@ -3,7 +3,7 @@ import {SaveData, TrackId, UpgradeLevels, VehicleId} from './types';
 
 const STORAGE_KEY = 'apex_climb_save_v1';
 const DRIVER_STORAGE_KEY = 'apex_climb_driver_v1';
-const CURRENT_SAVE_VERSION = 2;
+const CURRENT_SAVE_VERSION = 3;
 
 const DEFAULT_UPGRADES: UpgradeLevels = {
   engine: 1,
@@ -40,7 +40,6 @@ export function createDefaultSave(): SaveData {
     muted: false,
     musicEnabled: true,
     showControlHints: true,
-    botMode: false,
     playerName: 'Racer',
   };
 }
@@ -76,16 +75,10 @@ export function loadSaveData(): SaveData {
       rawUnlockedVehicles.unshift(DEFAULT_VEHICLE_ID);
     }
 
-    const isLegacySave = !parsed.saveVersion || parsed.saveVersion < CURRENT_SAVE_VERSION;
-    let selectedVehicle: VehicleId =
+    const selectedVehicle: VehicleId =
       parsed.selectedVehicle && validVehicleIds.has(parsed.selectedVehicle as VehicleId)
         ? (parsed.selectedVehicle as VehicleId)
         : DEFAULT_VEHICLE_ID;
-
-    // Migrate pre-v2 saves from the old default 'jeep' onto the new starter 'ridge_hatch'
-    if (isLegacySave && selectedVehicle === 'jeep') {
-      selectedVehicle = DEFAULT_VEHICLE_ID;
-    }
 
     return {
       saveVersion: CURRENT_SAVE_VERSION,
@@ -105,7 +98,6 @@ export function loadSaveData(): SaveData {
       musicEnabled: parsed.musicEnabled !== undefined ? Boolean(parsed.musicEnabled) : true,
       showControlHints:
         parsed.showControlHints !== undefined ? Boolean(parsed.showControlHints) : true,
-      botMode: Boolean(parsed.botMode),
       playerName:
         typeof parsed.playerName === 'string' && parsed.playerName.trim().length > 0
           ? parsed.playerName.trim().slice(0, 16)

@@ -6,6 +6,7 @@ import {GameOverModal} from './components/GameOverModal';
 import {GarageModal} from './components/GarageModal';
 import {MultiplayerModal} from './components/MultiplayerModal';
 import {PauseModal} from './components/PauseModal';
+import {SecretVaultModal} from './components/SecretVaultModal';
 import {SettingsModal} from './components/SettingsModal';
 import {TitleScreen} from './components/TitleScreen';
 import {TrackSelectModal} from './components/TrackSelectModal';
@@ -57,6 +58,7 @@ export default function App() {
   const [screen, setScreen] = useState<GameScreen>('TITLE_MENU');
   const [runKey, setRunKey] = useState<number>(1);
   const [gameOverSummary, setGameOverSummary] = useState<GameOverSummary | null>(null);
+  const [secretVaultOpen, setSecretVaultOpen] = useState<boolean>(false);
   const initialVehicle = VEHICLES[save.selectedVehicle] ?? VEHICLES[DEFAULT_VEHICLE_ID];
   const [hud, setHud] = useState<HudSnapshot>({
     distance: 0,
@@ -70,20 +72,36 @@ export default function App() {
     flipsInRun: 0,
     lowFuel: false,
     difficultyLevel: 1,
-    nitroStock: INITIAL_NITRO_STOCK,
+    nitroEnabled: !initialVehicle.noNitro,
+    nitroStock: initialVehicle.noNitro ? 0 : INITIAL_NITRO_STOCK,
     nitroUsed: 0,
     nitroMaxPerGame: MAX_NITRO_PER_GAME,
-    nitroCollectedTotal: INITIAL_NITRO_STOCK,
+    nitroCollectedTotal: initialVehicle.noNitro ? 0 : INITIAL_NITRO_STOCK,
     nitroCost: NITRO_BOOST_COST,
     nitroActiveRatio: 0,
     nitroRechargeRatio: 1,
     nitroCanRecharge: true,
-    nitroBlockedReason: save.coins >= NITRO_BOOST_COST ? 'ready' : 'no_coins',
+    nitroBlockedReason: initialVehicle.noNitro
+      ? 'no_nitro'
+      : save.coins >= NITRO_BOOST_COST
+        ? 'ready'
+        : 'no_coins',
     abilityName: initialVehicle.ability.name,
     abilityType: initialVehicle.ability.type,
     abilityActiveRatio: 0,
     abilityCooldownRatio: 1,
     abilityReady: true,
+    canFly: Boolean(initialVehicle.canFly),
+    isFlying: false,
+    jetHeading: 1,
+    altitudeMeters: 0,
+    extraAbilities: (initialVehicle.extraAbilities || []).map((ab) => ({
+      name: ab.name,
+      type: ab.type,
+      activeRatio: 0,
+      cooldownRatio: 1,
+      ready: true,
+    })),
   });
 
   // Multiplayer state
@@ -122,14 +140,19 @@ export default function App() {
     crashed: false,
   });
 
-  const inputRef = useRef<InputState>({gas: false, brake: false});
-  const botInputRef = useRef<InputState>({gas: false, brake: false});
+  const inputRef = useRef<InputState>({gas: false, brake: false, ascend: false, descend: false});
   const actionRef = useRef<GameActionCallbacks>({
     triggerNitro: () => {},
     triggerAbility: () => {},
+    triggerExtraAbility: () => {},
+    toggleFlight: () => {},
   });
   const screenRef = useRef<GameScreen>(screen);
   screenRef.current = screen;
+  const selectedVehicleRef = useRef<VehicleId>(save.selectedVehicle);
+  selectedVehicleRef.current = save.selectedVehicle;
+  const secretVaultOpenRef = useRef<boolean>(secretVaultOpen);
+  secretVaultOpenRef.current = secretVaultOpen;
 
   const mpSnapRef = useRef<MultiplayerSnapshot>(mpSnap);
   mpSnapRef.current = mpSnap;
@@ -168,7 +191,8 @@ export default function App() {
       onStartCountdown: (_trackId, delayMs) => {
         clearCountdownTimers();
         gameAudio.unlock();
-        inputRef.current = {gas: false, brake: false};
+        inputRef.current = {gas: false, brake: false, ascend: false, descend: false};
+        setSecretVaultOpen(false);
         remoteTrackerRef.current.reset();
         setGameOverSummary(null);
         setRemoteSummary(null);
@@ -221,7 +245,8 @@ export default function App() {
       },
       onRematch: () => {
         clearCountdownTimers();
-        inputRef.current = {gas: false, brake: false};
+        inputRef.current = {gas: false, brake: false, ascend: false, descend: false};
+        setSecretVaultOpen(false);
         gameAudio.stopEngine();
         gameAudio.stopMusic();
         setCountdownActive(false);
@@ -274,12 +299,22 @@ export default function App() {
     }));
   }, []);
 
+  const handleClaimVaultCoins = useCallback((amount: number) => {
+    if (amount <= 0) return;
+    gameAudio.playUpgrade();
+    setSave((prev) => ({
+      ...prev,
+      coins: prev.coins + amount,
+    }));
+  }, []);
+
   const startRace = useCallback(() => {
     gameAudio.unlock();
     gameAudio.playClick();
     clearCountdownTimers();
     mpManagerRef.current?.disconnect();
-    inputRef.current = {gas: false, brake: false};
+    inputRef.current = {gas: false, brake: false, ascend: false, descend: false};
+    setSecretVaultOpen(false);
     setCountdownActive(false);
     setCountdownLabel(null);
     setLocalMpFinished(false);
@@ -294,7 +329,7 @@ export default function App() {
 
   const pauseRace = useCallback(() => {
     if (screenRef.current !== 'PLAYING') return;
-    inputRef.current = {gas: false, brake: false};
+    inputRef.current = {gas: false, brake: false, ascend: false, descend: false};
     if (!mpSnapRef.current.active) {
       gameAudio.stopEngine();
       gameAudio.stopMusic();
@@ -305,7 +340,7 @@ export default function App() {
   const resumeRace = useCallback(() => {
     gameAudio.unlock();
     gameAudio.playClick();
-    inputRef.current = {gas: false, brake: false};
+    inputRef.current = {gas: false, brake: false, ascend: false, descend: false};
     setScreen('PLAYING');
     gameAudio.startEngine();
     gameAudio.startMusic();
@@ -315,7 +350,8 @@ export default function App() {
     gameAudio.playClick();
     clearCountdownTimers();
     mpManagerRef.current?.disconnect();
-    inputRef.current = {gas: false, brake: false};
+    inputRef.current = {gas: false, brake: false, ascend: false, descend: false};
+    setSecretVaultOpen(false);
     gameAudio.stopEngine();
     gameAudio.stopMusic();
     setCountdownActive(false);
@@ -329,7 +365,8 @@ export default function App() {
   }, [clearCountdownTimers]);
 
   const handleGameOver = useCallback((summary: GameOverSummary) => {
-    inputRef.current = {gas: false, brake: false};
+    inputRef.current = {gas: false, brake: false, ascend: false, descend: false};
+    setSecretVaultOpen(false);
     setGameOverSummary(summary);
     setSave((prev) => {
       const trackKey = mpSnapRef.current.active ? mpSnapRef.current.trackId : prev.selectedTrack;
@@ -383,22 +420,61 @@ export default function App() {
     []
   );
 
-  // Keyboard controls + Nitro / Ability triggers + blur safety
+  // Keyboard controls + Nitro / Ability / Private Jet Flight controls + blur safety
   useEffect(() => {
+    const isJetEquipped = () => Boolean(VEHICLES[selectedVehicleRef.current]?.canFly);
+
     const onKeyDown = (e: KeyboardEvent) => {
+      if (secretVaultOpenRef.current) {
+        if (e.key === 'Escape') {
+          e.preventDefault();
+          setSecretVaultOpen(false);
+        }
+        return;
+      }
+
       if (e.key === 'ArrowRight' || e.key === 'd' || e.key === 'D') {
         inputRef.current.gas = true;
       } else if (e.key === 'ArrowLeft' || e.key === 'a' || e.key === 'A') {
         inputRef.current.brake = true;
+      } else if (e.key === 'ArrowUp' || e.key === 'w' || e.key === 'W') {
+        if (screenRef.current === 'PLAYING') {
+          e.preventDefault();
+          if (isJetEquipped()) {
+            inputRef.current.ascend = true;
+          } else if (!e.repeat) {
+            actionRef.current.triggerAbility();
+          }
+        }
+      } else if (e.key === 'ArrowDown' || e.key === 's' || e.key === 'S') {
+        if (screenRef.current === 'PLAYING' && isJetEquipped()) {
+          e.preventDefault();
+          inputRef.current.descend = true;
+        }
+      } else if (e.key === 'f' || e.key === 'F') {
+        if (!e.repeat && screenRef.current === 'PLAYING') {
+          e.preventDefault();
+          actionRef.current.toggleFlight();
+        }
       } else if (e.key === 'n' || e.key === 'N' || e.key === 'Shift') {
         if (!e.repeat && screenRef.current === 'PLAYING') {
           e.preventDefault();
           actionRef.current.triggerNitro();
         }
-      } else if (e.key === 'e' || e.key === 'E' || e.key === 'w' || e.key === 'W' || e.key === 'ArrowUp') {
+      } else if (e.key === 'e' || e.key === 'E') {
         if (!e.repeat && screenRef.current === 'PLAYING') {
           e.preventDefault();
           actionRef.current.triggerAbility();
+        }
+      } else if (e.key === '1' || e.key === 'q' || e.key === 'Q') {
+        if (!e.repeat && screenRef.current === 'PLAYING') {
+          e.preventDefault();
+          actionRef.current.triggerExtraAbility(0);
+        }
+      } else if (e.key === '2' || e.key === 'r' || e.key === 'R') {
+        if (!e.repeat && screenRef.current === 'PLAYING') {
+          e.preventDefault();
+          actionRef.current.triggerExtraAbility(1);
         }
       } else if (e.key === 'Escape' || e.key === 'p' || e.key === 'P') {
         if (screenRef.current === 'PLAYING') {
@@ -410,7 +486,11 @@ export default function App() {
         if (e.key === ' ' && screenRef.current === 'PLAYING') {
           if (!e.repeat) {
             e.preventDefault();
-            actionRef.current.triggerNitro();
+            if (isJetEquipped()) {
+              actionRef.current.toggleFlight();
+            } else {
+              actionRef.current.triggerNitro();
+            }
           }
         } else if (
           !mpSnapRef.current.active &&
@@ -427,12 +507,18 @@ export default function App() {
         inputRef.current.gas = false;
       } else if (e.key === 'ArrowLeft' || e.key === 'a' || e.key === 'A') {
         inputRef.current.brake = false;
+      } else if (e.key === 'ArrowUp' || e.key === 'w' || e.key === 'W') {
+        inputRef.current.ascend = false;
+      } else if (e.key === 'ArrowDown' || e.key === 's' || e.key === 'S') {
+        inputRef.current.descend = false;
       }
     };
 
     const onBlur = () => {
       inputRef.current.gas = false;
       inputRef.current.brake = false;
+      inputRef.current.ascend = false;
+      inputRef.current.descend = false;
     };
 
     const onVisibilityChange = () => {
@@ -490,14 +576,6 @@ export default function App() {
     setSave((prev) => ({...prev, showControlHints: !prev.showControlHints}));
   };
 
-  const toggleBotMode = useCallback(() => {
-    gameAudio.unlock();
-    gameAudio.playClick();
-    inputRef.current = {gas: false, brake: false};
-    botInputRef.current = {gas: false, brake: false};
-    setSave((prev) => ({...prev, botMode: !prev.botMode}));
-  }, []);
-
   const resetProgress = () => {
     gameAudio.playClick();
     const fresh = createDefaultSave();
@@ -506,7 +584,6 @@ export default function App() {
       muted: prev.muted,
       musicEnabled: prev.musicEnabled,
       showControlHints: prev.showControlHints,
-      botMode: prev.botMode,
       playerName: prev.playerName,
     }));
   };
@@ -618,9 +695,8 @@ export default function App() {
         bestDistance={save.bestDistances[activeTrackId] ?? 0}
         totalCoins={save.coins}
         customDriverPhoto={customDriverPhoto}
-        botMode={save.botMode}
+        pausedExternal={secretVaultOpen}
         inputRef={inputRef}
-        botInputRef={botInputRef}
         actionRef={actionRef}
         isMultiplayer={mpSnap.active}
         countdownActive={countdownActive}
@@ -629,6 +705,10 @@ export default function App() {
         followRemote={followRemote}
         onEmitMultiplayerState={handleEmitMpState}
         onSpendBankCoins={handleSpendBankCoins}
+        onOpenSecretVault={() => {
+          inputRef.current = {gas: false, brake: false, ascend: false, descend: false};
+          setSecretVaultOpen(true);
+        }}
         onHudUpdate={handleHudUpdate}
         onGameOver={handleGameOver}
       />
@@ -664,7 +744,6 @@ export default function App() {
             setScreen('SETTINGS');
           }}
           onToggleMute={toggleMute}
-          onToggleBotMode={toggleBotMode}
         />
       )}
 
@@ -771,7 +850,6 @@ export default function App() {
           onToggleMute={toggleMute}
           onToggleMusic={toggleMusic}
           onToggleControlHints={toggleControlHints}
-          onToggleBotMode={toggleBotMode}
           onResetProgress={resetProgress}
           onBack={() => {
             gameAudio.playClick();
@@ -786,9 +864,7 @@ export default function App() {
           muted={save.muted}
           musicEnabled={save.musicEnabled}
           showControlHints={save.showControlHints}
-          botMode={save.botMode}
           inputRef={inputRef}
-          botInputRef={botInputRef}
           multiplayerHud={
             mpSnap.active
               ? {
@@ -816,9 +892,21 @@ export default function App() {
           onPause={pauseRace}
           onToggleMute={toggleMute}
           onToggleMusic={toggleMusic}
-          onToggleBotMode={toggleBotMode}
           onTriggerNitro={() => actionRef.current.triggerNitro()}
           onTriggerAbility={() => actionRef.current.triggerAbility()}
+          onTriggerExtraAbility={(idx) => actionRef.current.triggerExtraAbility(idx)}
+          onToggleFlight={() => actionRef.current.toggleFlight()}
+        />
+      )}
+
+      {secretVaultOpen && screen === 'PLAYING' && !mpSnap.active && (
+        <SecretVaultModal
+          currentCoins={save.coins + hud.runCoins}
+          onClaimCoins={handleClaimVaultCoins}
+          onClose={() => {
+            gameAudio.playClick();
+            setSecretVaultOpen(false);
+          }}
         />
       )}
 

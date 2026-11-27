@@ -11,42 +11,28 @@ export type GameScreen =
 
 export type VehicleId =
   | 'ridge_hatch'
-  | 'jeep'
-  | 'baja_trophy'
   | 'bike'
   | 'snow_cat'
-  | 'monster'
-  | 'rally_group_b'
-  | 'buggy'
   | 'drift_silvia'
+  | 'monster'
   | 'muscle_v8'
-  | 'track_spyder'
-  | 'gt_coupe'
-  | 'electric_gt'
-  | 'cyber_coupe'
-  | 'gt_wing_pro'
-  | 'hyper_wedge'
-  | 'hyper_falcon'
-  | 'proto_lmp'
-  | 'hyper_cobalt'
-  | 'hyper_zenith'
-  | 'hyper_aurora'
-  | 'hyper_valhalla'
-  | 'hyper_kronos'
-  | 'hyper_sovereign'
   | 'monster_bison'
-  | 'monster_shark'
-  | 'monster_dozer'
-  | 'monster_dragon'
-  | 'monster_swamp'
-  | 'monster_omega'
+  | 'buggy'
   | 'sky_glider'
+  | 'monster_shark'
   | 'pogo_springer'
+  | 'monster_dozer'
+  | 'cyber_coupe'
+  | 'hyper_wedge'
   | 'hover_craft'
+  | 'monster_dragon'
   | 'steam_loco'
   | 'lunar_rover'
+  | 'monster_omega'
   | 'rocket_dragster'
-  | 'ufo_saucer';
+  | 'ufo_saucer'
+  | 'hyper_sovereign'
+  | 'private_jet';
 
 export type VehicleCategory =
   | 'starter'
@@ -54,7 +40,8 @@ export type VehicleCategory =
   | 'monster'
   | 'sports'
   | 'supercar'
-  | 'unusual';
+  | 'unusual'
+  | 'aircraft';
 
 export type SpecialAbilityType =
   | 'POWER_JUMP'
@@ -66,12 +53,13 @@ export type SpecialAbilityType =
   | 'SHOCK_SLAM'
   | 'COIN_MAGNET'
   | 'HOVER_CUSHION'
-  | 'TIME_FLOAT';
+  | 'TIME_FLOAT'
+  | 'SONIC_BOOM'
+  | 'VTOL_MAGNET'
+  | 'FLARE_BARRAGE';
 
 export type VehicleVisualStyle =
   | 'hatch'
-  | 'suv'
-  | 'baja'
   | 'moto'
   | 'snowcat'
   | 'monster'
@@ -82,19 +70,17 @@ export type VehicleVisualStyle =
   | 'buggy'
   | 'drift'
   | 'muscle'
-  | 'spyder'
-  | 'gt_coupe'
   | 'cyber'
   | 'hyper_wedge'
   | 'proto_lmp'
-  | 'hyper_exotic'
   | 'plane_car'
   | 'pogo'
   | 'hovercraft'
   | 'train'
   | 'rover'
   | 'dragster'
-  | 'ufo';
+  | 'ufo'
+  | 'private_jet';
 
 export interface VehicleAbilityConfig {
   type: SpecialAbilityType;
@@ -126,6 +112,8 @@ export interface VehicleConfig {
   category: VehicleCategory;
   visualStyle: VehicleVisualStyle;
   wheelCount?: 2 | 3;
+  noNitro?: boolean;
+  canFly?: boolean;
   name: string;
   tagline: string;
   unlockCost: number;
@@ -136,6 +124,7 @@ export interface VehicleConfig {
   caliperColor: string;
   stats: VehicleStatsPreview;
   ability: VehicleAbilityConfig;
+  extraAbilities?: VehicleAbilityConfig[];
   // Physics dimensions in meters
   chassisWidth: number;
   chassisHeight: number;
@@ -197,8 +186,15 @@ export interface SaveData {
   muted: boolean;
   musicEnabled: boolean;
   showControlHints: boolean;
-  botMode: boolean;
   playerName: string;
+}
+
+export interface HudExtraAbilityState {
+  name: string;
+  type: SpecialAbilityType;
+  activeRatio: number;
+  cooldownRatio: number;
+  ready: boolean;
 }
 
 export interface HudSnapshot {
@@ -214,21 +210,36 @@ export interface HudSnapshot {
   lowFuel: boolean;
   difficultyLevel: number; // 1..10 smooth progression indicator
   // Nitro Boost HUD state
-  nitroStock: number; // canisters ready in reserve (starts at 2, max collectible+used capped at 10)
-  nitroUsed: number; // 0..10 used in current run
-  nitroMaxPerGame: number; // 10
-  nitroCollectedTotal: number; // 0..10
-  nitroCost: number; // 150
-  nitroActiveRatio: number; // 0..1 remaining burst ratio
-  nitroRechargeRatio: number; // 0..1 (1 = ready, <1 = recharging)
-  nitroCanRecharge: boolean; // false when out of fuel, empty reserve, crashed, or cap reached
-  nitroBlockedReason: 'ready' | 'active' | 'recharging' | 'no_stock' | 'no_fuel' | 'max_used' | 'no_coins';
+  nitroEnabled: boolean;
+  nitroStock: number;
+  nitroUsed: number;
+  nitroMaxPerGame: number;
+  nitroCollectedTotal: number;
+  nitroCost: number;
+  nitroActiveRatio: number;
+  nitroRechargeRatio: number;
+  nitroCanRecharge: boolean;
+  nitroBlockedReason:
+    | 'ready'
+    | 'active'
+    | 'recharging'
+    | 'no_stock'
+    | 'no_fuel'
+    | 'max_used'
+    | 'no_coins'
+    | 'no_nitro';
   // Vehicle Special Ability HUD state
   abilityName: string;
   abilityType: SpecialAbilityType;
-  abilityActiveRatio: number; // 0..1
-  abilityCooldownRatio: number; // 0..1 (1 = ready)
+  abilityActiveRatio: number;
+  abilityCooldownRatio: number;
   abilityReady: boolean;
+  // Private Jet Flight & Additional Signature Abilities
+  canFly: boolean;
+  isFlying: boolean;
+  jetHeading: 1 | -1;
+  altitudeMeters: number;
+  extraAbilities: HudExtraAbilityState[];
 }
 
 export interface GameOverSummary {
@@ -245,6 +256,8 @@ export interface GameOverSummary {
 export interface InputState {
   gas: boolean;
   brake: boolean;
+  ascend?: boolean;
+  descend?: boolean;
 }
 
 export type MultiplayerTransportMode = 'lan' | 'ws' | 'bt';
@@ -287,6 +300,10 @@ export interface MultiplayerStatePacket {
   reason?: 'crash' | 'out_of_fuel';
   nitroActive?: boolean;
   abilityActive?: boolean;
+  jetFlying?: boolean;
+  jetYaw?: number;
+  sonicWave?: number;
+  flareActive?: boolean;
 }
 
 export interface RemoteCarRenderState {
@@ -308,6 +325,10 @@ export interface RemoteCarRenderState {
   brake: boolean;
   nitroActive?: boolean;
   abilityActive?: boolean;
+  jetFlying?: boolean;
+  jetYaw?: number;
+  sonicWave?: number;
+  flareActive?: boolean;
 }
 
 export interface DiscoveredHost {

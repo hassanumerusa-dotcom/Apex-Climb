@@ -1,5 +1,5 @@
 import React, {useState} from 'react';
-import {ArrowLeft, Bot, Eye, Music, RotateCcw, Volume2, VolumeX} from 'lucide-react';
+import {ArrowLeft, Eye, Music, RotateCcw, Volume2, VolumeX} from 'lucide-react';
 import {SaveData} from '../game/types';
 
 interface SettingsModalProps {
@@ -8,7 +8,6 @@ interface SettingsModalProps {
   onToggleMute: () => void;
   onToggleMusic: () => void;
   onToggleControlHints: () => void;
-  onToggleBotMode: () => void;
   onResetProgress: () => void;
   onBack: () => void;
 }
@@ -19,7 +18,6 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   onToggleMute,
   onToggleMusic,
   onToggleControlHints,
-  onToggleBotMode,
   onResetProgress,
   onBack,
 }) => {
@@ -96,29 +94,6 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             </button>
           </div>
 
-          {/* Driver Control Mode */}
-          <div className="flex items-center justify-between gap-4 bg-slate-950/60 border border-white/10 rounded-xl px-4 py-3">
-            <div className="flex items-center gap-3">
-              <Bot className={`w-5 h-5 ${save.botMode ? 'text-amber-400' : 'text-slate-400'}`} />
-              <div>
-                <div className="font-bold text-sm text-white">Driver Control Mode</div>
-                <div className="text-xs text-slate-400">
-                  Switch between Human driving and expert AI Bot Mode
-                </div>
-              </div>
-            </div>
-            <button
-              type="button"
-              onClick={onToggleBotMode}
-              className={`min-w-[84px] py-2 px-4 rounded-lg font-black text-xs transition-colors ${
-                save.botMode
-                  ? 'bg-amber-400 text-slate-950'
-                  : 'bg-slate-800 text-slate-200 border border-white/15'
-              }`}
-            >
-              {save.botMode ? 'BOT MODE' : 'HUMAN'}
-            </button>
-          </div>
 
           {/* Pedal Key Hints */}
           <div className="flex items-center justify-between gap-4 bg-slate-950/60 border border-white/10 rounded-xl px-4 py-3">

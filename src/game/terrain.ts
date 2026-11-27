@@ -30,6 +30,7 @@ export class TerrainWorld {
   private nextItemId = 1;
   private nextFuelX = 125;
   private nextNitroX = 68;
+  public secretVaultOpen = false;
 
   constructor(track: TrackConfig) {
     this.track = track;
@@ -51,6 +52,13 @@ export class TerrainWorld {
    * Start pad (x <= 10m) is gentle and flat so the vehicle spawns cleanly.
    */
   public getHeight(x: number): number {
+    if (this.secretVaultOpen && x <= -8) {
+      if (x < -30) {
+        return 4.5 + (-30 - x) * 0.9; // far vault wall
+      }
+      // Smooth hidden sunken stone chamber plateau leading to the Golden Altar at x = -22
+      return -0.25 * Math.sin(Math.min(1, Math.max(0, (-8 - x) / 10)) * Math.PI * 0.5);
+    }
     if (x < -12) {
       return 3.5 + (-12 - x) * 0.7; // natural rear barrier wall
     }

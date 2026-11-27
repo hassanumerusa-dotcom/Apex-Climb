@@ -1,4 +1,3 @@
-import {ExpertBotController} from '../src/game/bot';
 import {
   DEFAULT_VEHICLE_ID,
   INITIAL_NITRO_STOCK,
@@ -32,8 +31,9 @@ assert(
   !('home' in TRACKS) && !TRACK_ORDER.includes('home' as never),
   'Home Panorama must be completely removed from tracks'
 );
+assert(!('botMode' in save), 'botMode property must be completely removed from SaveData');
 
-// 0. Verify new default starting car & 37-vehicle fleet
+// 0. Verify fleet of 23 vehicles (15 ordinary removed, Private Jet added at 1,000,000 coins)
 assert(DEFAULT_VEHICLE_ID === 'ridge_hatch', 'Default vehicle must be ridge_hatch');
 assert(
   save.selectedVehicle === 'ridge_hatch' &&
@@ -41,14 +41,26 @@ assert(
     save.unlockedVehicles[0] === 'ridge_hatch',
   'Default save must start exclusively with ridge_hatch unlocked'
 );
-assert(VEHICLES.jeep.unlockCost > 0, 'Former starter jeep must now require unlocking');
-assert(VEHICLE_ORDER.length === 37, `Expected 37 vehicles total, got ${VEHICLE_ORDER.length}`);
+assert(VEHICLE_ORDER.length === 23, `Expected 23 vehicles total, got ${VEHICLE_ORDER.length}`);
 
-// Ensure upgrade map & migration handles legacy saves safely
+for (const removedId of ['jeep', 'gt_coupe', 'proto_lmp', 'tractor', 'tank'] as const) {
+  assert(!(removedId in VEHICLES), `Removed vehicle ${removedId} must not remain in VEHICLES`);
+}
+
+const jetCfg = VEHICLES.private_jet;
+assert(
+  VEHICLE_ORDER[VEHICLE_ORDER.length - 1] === 'private_jet' &&
+    jetCfg.unlockCost === 1_000_000 &&
+    jetCfg.noNitro === true &&
+    jetCfg.canFly === true &&
+    (jetCfg.extraAbilities?.length ?? 0) === 2,
+  'Private Jet must be the final 1,000,000-coin aircraft with noNitro, canFly, and 3 signature abilities'
+);
+
 const loadedSave = loadSaveData();
 assert(loadedSave.selectedVehicle === 'ridge_hatch', 'Fresh loadSaveData uses new default vehicle');
 
-// 1. Test ALL 37 vehicles on Stage 1 (Countryside) and Stage 2 (Desert)
+// 1. Test ALL 23 vehicles on Stage 1 (Countryside) and Stage 2 (Desert)
 const stage1Distances: Record<string, number> = {};
 for (const stageId of ['countryside', 'desert'] as const) {
   for (const vId of VEHICLE_ORDER) {
@@ -75,8 +87,8 @@ for (const stageId of ['countryside', 'desert'] as const) {
 }
 console.log(`All ${VEHICLE_ORDER.length} vehicles verified on Countryside & Desert (no NaNs, healthy drive distances).`);
 
-// Verify top sports & supercars outpace the default starter car
-for (const fastId of ['gt_coupe', 'hyper_wedge', 'proto_lmp', 'hyper_sovereign'] as const) {
+// Verify top supercars outpace the default starter car
+for (const fastId of ['hyper_wedge', 'hyper_sovereign'] as const) {
   assert(
     VEHICLES[fastId].baseTorque > VEHICLES[DEFAULT_VEHICLE_ID].baseTorque &&
       VEHICLES[fastId].maxWheelSpeed > VEHICLES[DEFAULT_VEHICLE_ID].maxWheelSpeed,
@@ -88,10 +100,10 @@ for (const fastId of ['gt_coupe', 'hyper_wedge', 'proto_lmp', 'hyper_sovereign']
   );
 }
 
-// 2. Test all 4 tracks with an unlocked Super/Sports car
+// 2. Test all 4 tracks with an unlocked Supercar
 for (const tId of TRACK_ORDER) {
   const sim = new GameSimulation(
-    VEHICLES.gt_coupe,
+    VEHICLES.hyper_wedge,
     TRACKS[tId],
     {engine: 3, suspension: 3, tires: 3, fuel: 3},
     0
@@ -178,14 +190,13 @@ for (const tId of TRACK_ORDER) {
     `Nitro recharge must complete once fueled & in stock (remaining=${nitroSim.nitroRechargeRemaining})`
   );
 
-  // Activate #2 -> verify nitroStock decrements and track any picked-up canisters along the road
+  // Activate #2 -> verify nitroStock decrements
   const stockBefore2 = nitroSim.nitroStock;
   const res2 = nitroSim.triggerNitro(1000);
   assert(
     res2.activated && nitroSim.nitroStock === stockBefore2 - 1 && nitroSim.nitroUsed === 2,
     'Nitro #2 consumed 1 reserve canister'
   );
-  // Drain remaining reserve canisters cleanly to test no_stock guard
   nitroSim.nitroActiveTimer = 0;
   nitroSim.nitroRechargeRemaining = 0;
   nitroSim.nitroStock = 0;
@@ -193,7 +204,7 @@ for (const tId of TRACK_ORDER) {
   assert(!noStockCheck.activated && noStockCheck.reason === 'no_stock', 'Cannot fire Nitro with 0 stock');
 
   // Verify max 10 per run enforcement
-  const capSim = new GameSimulation(VEHICLES.gt_coupe, TRACKS.countryside, {engine: 3, suspension: 3, tires: 3, fuel: 3}, 0);
+  const capSim = new GameSimulation(VEHICLES.hyper_wedge, TRACKS.countryside, {engine: 3, suspension: 3, tires: 3, fuel: 3}, 0);
   let uses = 0;
   for (let cycle = 0; cycle < 12; cycle++) {
     if (capSim.nitroStock === 0 && capSim.nitroCollectedTotal < MAX_NITRO_PER_GAME) {
@@ -211,16 +222,76 @@ for (const tId of TRACK_ORDER) {
   console.log('Nitro Boost (cost=$150, 10/game cap, speed boost, conditional recharge) tests passed.');
 }
 
-// 4. Test all 10 Unique Special Abilities across representative vehicles
+// 4. Test Private Jet: NO Nitro, Ground Stability, Takeoff, 3-Axis Flight Control, & All 3 Jet Abilities
+{
+  const jetSim = new GameSimulation(jetCfg, TRACKS.countryside, {engine: 3, suspension: 3, tires: 3, fuel: 3}, 0);
+  const hudStart = jetSim.getHudSnapshot(2000);
+  assert(!hudStart.nitroEnabled && hudStart.canFly && hudStart.extraAbilities.length === 2, 'Jet HUD snapshot flags invalid');
+
+  const noNitro = jetSim.triggerNitro(999999);
+  assert(!noNitro.activated && noNitro.reason === 'no_nitro', 'Private Jet must NOT have Nitro Boost');
+
+  // Ground taxi stability check: wheels stay connected & level
+  let groundedFrames = 0;
+  for (let i = 0; i < 180; i++) {
+    jetSim.step(1 / 60, {gas: true, brake: false});
+    if (jetSim.v.rearGrounded && jetSim.v.frontGrounded) groundedFrames++;
+    assert(!jetSim.isGameOver, 'Private Jet crashed while taxiing on flat/gentle hills');
+  }
+  assert(groundedFrames >= 120, `Private Jet ground wheel contact ratio too low (${groundedFrames}/180)`);
+
+  // Takeoff & Climb
+  assert(jetSim.toggleFlight(), 'Private Jet takeoff must succeed');
+  assert(jetSim.isFlying, 'Private Jet should be airborne after toggleFlight()');
+  const yBeforeClimb = jetSim.v.y;
+  for (let i = 0; i < 90; i++) {
+    jetSim.step(1 / 60, {gas: true, brake: false, ascend: true, descend: false});
+    assert(Number.isFinite(jetSim.v.x) && Number.isFinite(jetSim.v.y), 'NaN during jet climb');
+  }
+  assert(jetSim.v.y > yBeforeClimb + 5, `Private Jet must climb smoothly (dy=${(jetSim.v.y - yBeforeClimb).toFixed(2)})`);
+
+  // Reverse heading left in flight
+  for (let i = 0; i < 60; i++) {
+    jetSim.step(1 / 60, {gas: false, brake: true, ascend: false, descend: false});
+  }
+  assert(jetSim.jetFacing === -1 && jetSim.v.vx < -2, 'Private Jet must reverse flight direction when holding Brake');
+
+  // Turn back right & Dive
+  const yBeforeDive = jetSim.v.y;
+  for (let i = 0; i < 45; i++) {
+    jetSim.step(1 / 60, {gas: true, brake: false, ascend: false, descend: true});
+  }
+  assert(jetSim.jetFacing === 1 && jetSim.v.y < yBeforeDive - 2, 'Private Jet must descend & steer right');
+
+  // Trigger all 3 Jet abilities
+  assert(jetSim.triggerAbility(), 'Private Jet SONIC_BOOM must trigger');
+  assert(!jetSim.triggerAbility(), 'SONIC_BOOM must respect cooldown');
+  assert(jetSim.sonicWaveRadius > 0, 'SONIC_BOOM must spawn shockwave');
+
+  assert(jetSim.triggerExtraAbility(0), 'Private Jet VTOL_MAGNET must trigger');
+  assert(!jetSim.triggerExtraAbility(0), 'VTOL_MAGNET must respect cooldown');
+  assert(jetSim.isVtolMagnetActive, 'VTOL_MAGNET should be active');
+
+  assert(jetSim.triggerExtraAbility(1), 'Private Jet FLARE_BARRAGE must trigger');
+  assert(!jetSim.triggerExtraAbility(1), 'FLARE_BARRAGE must respect cooldown');
+  assert(jetSim.isFlareActive, 'FLARE_BARRAGE should be active');
+
+  console.log('Private Jet (noNitro, ground stability, flight climb/dive/turn, 3 abilities) verified.');
+}
+
+// 5. Test all Unique Special Abilities across the 23-vehicle fleet
 {
   const seenAbilities = new Set<SpecialAbilityType>();
   const sampleByAbility: Record<string, VehicleId> = {};
   for (const id of VEHICLE_ORDER) {
-    const t = VEHICLES[id].ability.type;
-    if (!sampleByAbility[t]) sampleByAbility[t] = id;
-    seenAbilities.add(t);
+    const ab = VEHICLES[id].ability;
+    if (!sampleByAbility[ab.type]) sampleByAbility[ab.type] = id;
+    seenAbilities.add(ab.type);
+    for (const ex of VEHICLES[id].extraAbilities || []) {
+      seenAbilities.add(ex.type);
+    }
   }
-  assert(seenAbilities.size === 10, `Expected 10 distinct special ability types, got ${seenAbilities.size}`);
+  assert(seenAbilities.size === 13, `Expected 13 distinct ability types across fleet, got ${seenAbilities.size}`);
 
   for (const [abilityType, vId] of Object.entries(sampleByAbility)) {
     const abSim = new GameSimulation(VEHICLES[vId], TRACKS.countryside, save.upgrades[vId], 0);
@@ -237,10 +308,43 @@ for (const tId of TRACK_ORDER) {
       if (abSim.isGameOver) break;
     }
   }
-  console.log('All 10 unique Vehicle Special Abilities verified cleanly.');
+  console.log('All 13 unique Special Abilities verified cleanly.');
 }
 
-// 5. Progressive Difficulty Check
+// 6. Test Secret Coin Location (Single-Player Stage 1 Only)
+{
+  // Multiplayer must NEVER allow Secret Vault
+  const mpSim = new GameSimulation(VEHICLES[DEFAULT_VEHICLE_ID], TRACKS.countryside, save.upgrades[DEFAULT_VEHICLE_ID], 0);
+  mpSim.setSinglePlayerMode(false);
+  mpSim.v.x = -6.5;
+  for (let i = 0; i < 60 * 3; i++) {
+    mpSim.step(1 / 60, {gas: true, brake: true});
+  }
+  assert(!mpSim.terrain.secretVaultOpen && mpSim.secretVaultStage === 'locked', 'Secret Vault must remain locked in multiplayer');
+
+  // Single-Player on Stage 1 opens Secret Vault when reversing to barrier (<= -6.2m) and holding Brake + Gas ~1.85s
+  const spSim = new GameSimulation(VEHICLES[DEFAULT_VEHICLE_ID], TRACKS.countryside, save.upgrades[DEFAULT_VEHICLE_ID], 0);
+  spSim.setSinglePlayerMode(true);
+  spSim.v.x = -6.5;
+  spSim.v.y = spSim.terrain.getHeight(-6.5) + VEHICLES[DEFAULT_VEHICLE_ID].wheelRestY + VEHICLES[DEFAULT_VEHICLE_ID].wheelRadius;
+  for (let i = 0; i < 60 * 2.1; i++) {
+    spSim.step(1 / 60, {gas: true, brake: true});
+  }
+  assert(
+    spSim.terrain.secretVaultOpen && spSim.secretVaultStage === 'open',
+    'Secret Vault must open in Single-Player Stage 1 after holding Gas+Brake at rear barrier'
+  );
+
+  // Drive into chamber altar around x = -22m
+  for (let i = 0; i < 60 * 6; i++) {
+    spSim.step(1 / 60, {gas: false, brake: true});
+    if (spSim.secretVaultRequested) break;
+  }
+  assert(spSim.secretVaultRequested, 'Reversing onto the Golden Coin Altar at x=-22m must request the Secret Coin Vault prompt');
+  console.log('Secret Coin Vault (Single-Player Stage 1 only, dual-pedal barrier unlock & altar trigger) verified.');
+}
+
+// 7. Progressive Difficulty Check
 assert(
   getDifficultyProgress(0) === 0 &&
     getDifficultyProgress(200) < getDifficultyProgress(600) &&
@@ -284,13 +388,13 @@ for (const stageId of ['countryside', 'desert'] as const) {
   );
 }
 
-// 6. Upgrade curve + Crash + Out of fuel checks
+// 8. Upgrade curve + Crash + Out of fuel checks
 const lvl1Cost = getUpgradeCost('engine', 1);
 const lvl2Cost = getUpgradeCost('engine', 2);
 const maxCost = getUpgradeCost('engine', 5);
 assert(lvl1Cost > 0 && lvl2Cost > lvl1Cost && maxCost === 0, 'Upgrade cost curve invalid');
 
-const crashSim = new GameSimulation(VEHICLES.proto_lmp, TRACKS.countryside, save.upgrades.proto_lmp, 0);
+const crashSim = new GameSimulation(VEHICLES.hyper_wedge, TRACKS.countryside, save.upgrades.hyper_wedge, 0);
 crashSim.v.theta = Math.PI;
 crashSim.v.y = crashSim.terrain.getHeight(crashSim.v.x) + 0.3;
 crashSim.v.vy = -5;
@@ -314,46 +418,5 @@ assert(
   'Expected out_of_fuel game over when fuel hits 0 and vehicle stops'
 );
 
-// 7. Bot Mode across representative fleet spanning starter, offroad, monster, 6x6, sports, supercar, and unusual vehicles
-const botTestFleet: VehicleId[] = [
-  'ridge_hatch',
-  'jeep',
-  'bike',
-  'monster',
-  'monster_bison',
-  'buggy',
-  'gt_coupe',
-  'hyper_wedge',
-  'proto_lmp',
-  'hyper_sovereign',
-  'sky_glider',
-  'ufo_saucer',
-];
+console.log('ALL 23 VEHICLES, PRIVATE JET, SECRET COIN VAULT, SPECIAL ABILITIES, & NITRO TESTS PASSED!');
 
-for (const stageId of ['countryside', 'desert', 'arctic', 'moon'] as const) {
-  for (const vId of botTestFleet) {
-    const bot = new ExpertBotController();
-    const sim = new GameSimulation(
-      VEHICLES[vId],
-      TRACKS[stageId],
-      {engine: 4, suspension: 4, tires: 4, fuel: 4},
-      0
-    );
-    for (let i = 0; i < 60 * 30; i++) {
-      const input = bot.computeInput(sim, 1 / 60);
-      sim.step(1 / 60, input);
-      assert(Number.isFinite(sim.v.x) && Number.isFinite(sim.v.y), `Bot NaN on ${stageId}/${vId}`);
-      if (sim.isGameOver) break;
-    }
-    assert(
-      sim.gameOverSummary?.reason !== 'crash',
-      `Bot crashed on ${stageId}/${vId} at ${sim.maxDistance}m`
-    );
-    assert(
-      sim.maxDistance >= 140,
-      `Bot distance too low on ${stageId}/${vId}: ${sim.maxDistance}m`
-    );
-  }
-}
-
-console.log('ALL 37 VEHICLES, SPECIAL ABILITIES, NITRO BOOST, MULTIPLAYER SYNC, & BOT MODE TESTS PASSED!');

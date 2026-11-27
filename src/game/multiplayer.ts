@@ -181,6 +181,11 @@ export class RemoteCarTracker {
   private brake = false;
   private nitroActive = false;
   private abilityActive = false;
+  private jetFlying = false;
+  private targetJetYaw = 1;
+  private curJetYaw = 1;
+  private sonicWave = 0;
+  private flareActive = false;
 
   private curX = 2;
   private curY = 0.5;
@@ -216,6 +221,11 @@ export class RemoteCarTracker {
     this.brake = false;
     this.nitroActive = false;
     this.abilityActive = false;
+    this.jetFlying = false;
+    this.targetJetYaw = 1;
+    this.curJetYaw = 1;
+    this.sonicWave = 0;
+    this.flareActive = false;
 
     this.curX = 2;
     this.curY = startY;
@@ -245,6 +255,7 @@ export class RemoteCarTracker {
       this.curY = pkt.y;
       this.curTheta = pkt.theta;
       this.curWheelAngle = pkt.wheelAngle;
+      this.curJetYaw = typeof pkt.jetYaw === 'number' ? pkt.jetYaw : 1;
     }
 
     this.targetX = pkt.x;
@@ -261,6 +272,10 @@ export class RemoteCarTracker {
     this.brake = pkt.brake;
     this.nitroActive = Boolean(pkt.nitroActive);
     this.abilityActive = Boolean(pkt.abilityActive);
+    this.jetFlying = Boolean(pkt.jetFlying);
+    this.targetJetYaw = typeof pkt.jetYaw === 'number' ? pkt.jetYaw : 1;
+    this.sonicWave = typeof pkt.sonicWave === 'number' ? pkt.sonicWave : 0;
+    this.flareActive = Boolean(pkt.flareActive);
     this.dist = Math.max(this.dist, pkt.dist);
     if (pkt.crashed) {
       this.crashed = true;
@@ -302,6 +317,7 @@ export class RemoteCarTracker {
     this.curVy += (this.targetVy - this.curVy) * compAlpha;
     this.curRearComp += (this.targetRearComp - this.curRearComp) * compAlpha;
     this.curFrontComp += (this.targetFrontComp - this.curFrontComp) * compAlpha;
+    this.curJetYaw += (this.targetJetYaw - this.curJetYaw) * Math.min(1, dt * 10);
 
     const targetBob = Math.max(-0.09, Math.min(0.09, -this.curVy * 0.008));
     const targetTilt = Math.max(-0.16, Math.min(0.16, -this.curVx * 0.006));
@@ -327,6 +343,10 @@ export class RemoteCarTracker {
       brake: this.brake,
       nitroActive: this.nitroActive,
       abilityActive: this.abilityActive,
+      jetFlying: this.jetFlying,
+      jetYaw: this.curJetYaw,
+      sonicWave: this.sonicWave,
+      flareActive: this.flareActive,
     };
   }
 }
@@ -576,7 +596,7 @@ export class MultiplayerManager {
           mode: 'lan',
           hostName: host.hostName || 'Host Driver',
           trackId: host.trackId || 'countryside',
-          vehicleId: host.vehicleId || 'jeep',
+          vehicleId: host.vehicleId || 'ridge_hatch',
           ip: host.ip,
           port: host.port || 19842,
           lastSeen: Date.now(),

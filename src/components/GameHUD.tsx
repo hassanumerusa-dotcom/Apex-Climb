@@ -1,13 +1,16 @@
-import React, {useEffect, useRef} from 'react';
+import React, {useRef} from 'react';
 import {
+  ArrowDown,
+  ArrowUp,
   Bluetooth,
-  Bot,
   Eye,
   Flame,
   Fuel,
   Music,
   Pause,
-  UserRound,
+  Plane,
+  PlaneLanding,
+  PlaneTakeoff,
   Volume2,
   VolumeX,
   Wifi,
@@ -33,16 +36,15 @@ interface GameHUDProps {
   muted: boolean;
   musicEnabled: boolean;
   showControlHints: boolean;
-  botMode: boolean;
   inputRef: React.MutableRefObject<InputState>;
-  botInputRef: React.MutableRefObject<InputState>;
   multiplayerHud?: MultiplayerHudInfo | null;
   onPause: () => void;
   onToggleMute: () => void;
   onToggleMusic: () => void;
-  onToggleBotMode: () => void;
   onTriggerNitro: () => void;
   onTriggerAbility: () => void;
+  onTriggerExtraAbility: (index: number) => void;
+  onToggleFlight: () => void;
 }
 
 export const GameHUD: React.FC<GameHUDProps> = ({
@@ -50,26 +52,30 @@ export const GameHUD: React.FC<GameHUDProps> = ({
   muted,
   musicEnabled,
   showControlHints,
-  botMode,
   inputRef,
-  botInputRef,
   multiplayerHud = null,
   onPause,
   onToggleMute,
   onToggleMusic,
-  onToggleBotMode,
   onTriggerNitro,
   onTriggerAbility,
+  onTriggerExtraAbility,
+  onToggleFlight,
 }) => {
   const brakePointers = useRef<Set<number>>(new Set());
   const gasPointers = useRef<Set<number>>(new Set());
+  const ascendPointers = useRef<Set<number>>(new Set());
+  const descendPointers = useRef<Set<number>>(new Set());
+
   const brakeBtnRef = useRef<HTMLButtonElement | null>(null);
   const gasBtnRef = useRef<HTMLButtonElement | null>(null);
+  const ascendBtnRef = useRef<HTMLButtonElement | null>(null);
+  const descendBtnRef = useRef<HTMLButtonElement | null>(null);
 
   const applyButtonVisual = (el: HTMLButtonElement | null, active: boolean) => {
     if (!el) return;
     el.style.transform = active ? 'scale(0.93) translateY(3px)' : 'scale(1)';
-    el.style.opacity = active ? '1' : '0.9';
+    el.style.opacity = active ? '1' : '0.92';
   };
 
   const syncBrakeVisual = (active: boolean) => {
@@ -82,27 +88,15 @@ export const GameHUD: React.FC<GameHUDProps> = ({
     applyButtonVisual(gasBtnRef.current, active);
   };
 
-  // Smoothly reflect live Bot Mode throttle/brake actions on the pedals without re-rendering React
-  useEffect(() => {
-    brakePointers.current.clear();
-    gasPointers.current.clear();
-    if (!botMode) {
-      applyButtonVisual(brakeBtnRef.current, inputRef.current.brake);
-      applyButtonVisual(gasBtnRef.current, inputRef.current.gas);
-      return;
-    }
+  const syncAscendVisual = (active: boolean) => {
+    inputRef.current.ascend = active;
+    applyButtonVisual(ascendBtnRef.current, active);
+  };
 
-    let rafId = 0;
-    const tick = () => {
-      applyButtonVisual(brakeBtnRef.current, botInputRef.current.brake);
-      applyButtonVisual(gasBtnRef.current, botInputRef.current.gas);
-      rafId = window.requestAnimationFrame(tick);
-    };
-    rafId = window.requestAnimationFrame(tick);
-    return () => {
-      window.cancelAnimationFrame(rafId);
-    };
-  }, [botMode, botInputRef, inputRef]);
+  const syncDescendVisual = (active: boolean) => {
+    inputRef.current.descend = active;
+    applyButtonVisual(descendBtnRef.current, active);
+  };
 
   const fuelColor =
     hud.fuel <= 22 ? 'bg-red-500' : hud.fuel <= 45 ? 'bg-amber-400' : 'bg-emerald-500';
@@ -141,7 +135,7 @@ export const GameHUD: React.FC<GameHUDProps> = ({
     <div className="pointer-events-none absolute inset-0 flex flex-col justify-between p-3 sm:p-4">
       {/* Top Perimeter Status Row */}
       <div className="flex items-start justify-between gap-2 sm:gap-3">
-        {/* Left Cluster: Fuel, Coins, Distance, Remaining Nitro */}
+        {/* Left Cluster: Fuel, Coins, Distance, Remaining Nitro / Flight Telemetry */}
         <div className="flex flex-wrap items-center gap-2.5 sm:gap-4 bg-slate-950/80 border border-white/15 rounded-xl px-3 sm:px-3.5 py-2 shadow-lg">
           {/* Fuel Gauge */}
           <div className="flex items-center gap-2">
@@ -193,38 +187,52 @@ export const GameHUD: React.FC<GameHUDProps> = ({
 
           <div className="hidden sm:block h-7 w-px bg-white/15" />
 
-          {/* Clear Remaining Nitro Boosts Readout */}
-          <div className="hidden sm:flex items-center gap-2">
-            <Flame className="w-4 h-4 text-sky-400 shrink-0" />
-            <div>
-              <div className="text-[10px] font-semibold text-slate-300 leading-none whitespace-nowrap">
-                NITRO · USED {hud.nitroUsed}/{hud.nitroMaxPerGame}
-              </div>
-              <div className="flex items-center gap-1.5 mt-1">
-                <span className="text-xs font-black text-sky-300 tabular-nums whitespace-nowrap">
-                  {hud.nitroStock} LEFT
-                </span>
-                <div className="flex items-center gap-0.5">
-                  {Array.from({length: hud.nitroMaxPerGame}, (_, idx) => {
-                    const isUsed = idx < hud.nitroUsed;
-                    const isReady = idx >= hud.nitroUsed && idx < hud.nitroUsed + hud.nitroStock;
-                    return (
-                      <span
-                        key={idx}
-                        className={`w-1.5 h-2.5 rounded-[1px] ${
-                          isReady
-                            ? 'bg-sky-400'
-                            : isUsed
-                              ? 'bg-amber-500/45'
-                              : 'bg-slate-800 border border-slate-700'
-                        }`}
-                      />
-                    );
-                  })}
+          {/* Remaining Nitro Boosts Readout OR Private Jet Flight Telemetry */}
+          {hud.nitroEnabled ? (
+            <div className="hidden sm:flex items-center gap-2">
+              <Flame className="w-4 h-4 text-sky-400 shrink-0" />
+              <div>
+                <div className="text-[10px] font-semibold text-slate-300 leading-none whitespace-nowrap">
+                  NITRO · USED {hud.nitroUsed}/{hud.nitroMaxPerGame}
+                </div>
+                <div className="flex items-center gap-1.5 mt-1">
+                  <span className="text-xs font-black text-sky-300 tabular-nums whitespace-nowrap">
+                    {hud.nitroStock} LEFT
+                  </span>
+                  <div className="flex items-center gap-0.5">
+                    {Array.from({length: hud.nitroMaxPerGame}, (_, idx) => {
+                      const isUsed = idx < hud.nitroUsed;
+                      const isReady = idx >= hud.nitroUsed && idx < hud.nitroUsed + hud.nitroStock;
+                      return (
+                        <span
+                          key={idx}
+                          className={`w-1.5 h-2.5 rounded-[1px] ${
+                            isReady
+                              ? 'bg-sky-400'
+                              : isUsed
+                                ? 'bg-amber-500/45'
+                                : 'bg-slate-800 border border-slate-700'
+                          }`}
+                        />
+                      );
+                    })}
+                  </div>
                 </div>
               </div>
             </div>
-          </div>
+          ) : hud.canFly ? (
+            <div className="hidden sm:flex items-center gap-2">
+              <Plane className={`w-4 h-4 shrink-0 ${hud.isFlying ? 'text-sky-400' : 'text-amber-300'}`} />
+              <div>
+                <div className="text-[10px] font-semibold text-slate-300 leading-none whitespace-nowrap">
+                  {hud.isFlying ? 'AIRBORNE' : 'TAXIING'} · {hud.jetHeading === 1 ? 'FLYING →' : 'FLYING ←'}
+                </div>
+                <div className="text-xs font-black text-sky-300 tabular-nums whitespace-nowrap mt-0.5">
+                  ALT {hud.altitudeMeters}m · {hud.speedKmh} km/h
+                </div>
+              </div>
+            </div>
+          ) : null}
         </div>
 
         {/* Center Opponent Strip (2P Multiplayer Mode) */}
@@ -264,33 +272,8 @@ export const GameHUD: React.FC<GameHUDProps> = ({
           </div>
         )}
 
-        {/* Right Cluster: Instant Human/Bot Mode Toggle, Audio & Pause (>= 44px touch targets) */}
+        {/* Right Cluster: Audio & Pause (>= 44px touch targets) */}
         <div className="pointer-events-auto flex items-center gap-2 shrink-0">
-          {!multiplayerHud && (
-            <button
-              type="button"
-              onClick={onToggleBotMode}
-              aria-label={botMode ? 'Switch to Human Mode' : 'Switch to Bot Mode'}
-              className={`h-11 px-3 rounded-xl border font-extrabold text-xs inline-flex items-center gap-1.5 whitespace-nowrap transition-all active:scale-95 shadow-lg ${
-                botMode
-                  ? 'bg-amber-400 border-amber-200 text-slate-950'
-                  : 'bg-slate-950/80 border-white/20 text-slate-100 hover:bg-slate-900'
-              }`}
-            >
-              {botMode ? (
-                <>
-                  <Bot className="w-4 h-4 shrink-0" />
-                  <span>Bot Mode</span>
-                </>
-              ) : (
-                <>
-                  <UserRound className="w-4 h-4 text-sky-400 shrink-0" />
-                  <span>Human</span>
-                </>
-              )}
-            </button>
-          )}
-
           <button
             type="button"
             onClick={onToggleMusic}
@@ -389,14 +372,13 @@ export const GameHUD: React.FC<GameHUDProps> = ({
           </div>
         </div>
       ) : (
-        /* Bottom Controls: Brake Pedal, Ability + Telemetry + Nitro Boost, Gas Pedal */
-        <div className="flex items-end justify-between gap-2 sm:gap-4 pb-1">
-          {/* BRAKE / REVERSE PEDAL */}
+        /* Bottom Controls: Brake Pedal, Abilities / Flight Controls, Gas Pedal */
+        <div className="flex items-end justify-between gap-2 sm:gap-3 pb-1">
+          {/* BRAKE / REVERSE / FLY LEFT */}
           <button
             ref={brakeBtnRef}
             type="button"
             onPointerDown={(e) => {
-              if (botMode) return;
               e.preventDefault();
               e.currentTarget.setPointerCapture(e.pointerId);
               brakePointers.current.add(e.pointerId);
@@ -404,35 +386,31 @@ export const GameHUD: React.FC<GameHUDProps> = ({
             }}
             onPointerUp={(e) => {
               brakePointers.current.delete(e.pointerId);
-              if (!botMode) syncBrakeVisual(brakePointers.current.size > 0);
+              syncBrakeVisual(brakePointers.current.size > 0);
             }}
             onPointerCancel={(e) => {
               brakePointers.current.delete(e.pointerId);
-              if (!botMode) syncBrakeVisual(brakePointers.current.size > 0);
+              syncBrakeVisual(brakePointers.current.size > 0);
             }}
-            className={`pointer-events-auto w-22 h-22 sm:w-28 sm:h-28 rounded-2xl bg-gradient-to-b from-rose-600 to-rose-800 border-2 border-rose-300/70 shadow-2xl flex flex-col items-center justify-center text-white select-none shrink-0 ${
-              botMode ? 'cursor-default' : 'active:brightness-110'
-            }`}
+            className="pointer-events-auto w-20 h-20 sm:w-26 sm:h-26 rounded-2xl bg-gradient-to-b from-rose-600 to-rose-800 border-2 border-rose-300/70 shadow-2xl flex flex-col items-center justify-center text-white select-none shrink-0 active:brightness-110"
           >
-            <div className="w-10 sm:w-12 h-2 rounded-full bg-rose-200/40 mb-1.5 sm:mb-2" />
-            <span className="text-sm sm:text-lg font-black tracking-wide">BRAKE</span>
-            {botMode ? (
-              <span className="text-[10px] sm:text-[11px] font-bold text-amber-200">AUTO</span>
-            ) : (
-              showControlHints && (
-                <span className="text-[10px] sm:text-[11px] font-semibold text-rose-100/80">A / ←</span>
-              )
+            <div className="w-9 sm:w-12 h-2 rounded-full bg-rose-200/40 mb-1.5" />
+            <span className="text-xs sm:text-base font-black tracking-wide">
+              {hud.canFly && hud.isFlying ? 'FLY ←' : 'BRAKE'}
+            </span>
+            {showControlHints && (
+              <span className="text-[10px] sm:text-[11px] font-semibold text-rose-100/80">A / ←</span>
             )}
           </button>
 
-          {/* Center Cluster: Special Ability Button + Speed/RPM + Nitro Boost Button */}
-          <div className="pointer-events-auto flex items-end gap-2 sm:gap-3">
-            {/* SPECIAL ABILITY TRIGGER */}
+          {/* Center Cluster: Abilities + Telemetry / Flight Controls + Nitro (for cars) */}
+          <div className="pointer-events-auto flex flex-wrap items-end justify-center gap-1.5 sm:gap-2.5 max-w-full">
+            {/* PRIMARY SPECIAL ABILITY */}
             <button
               type="button"
               onClick={onTriggerAbility}
               disabled={!hud.abilityReady && hud.abilityActiveRatio <= 0}
-              className={`min-w-[104px] sm:min-w-[132px] h-16 sm:h-20 px-2.5 sm:px-3.5 rounded-2xl border-2 flex flex-col justify-between py-2 text-left transition-transform active:scale-95 shadow-xl select-none ${
+              className={`min-w-[96px] sm:min-w-[126px] h-16 sm:h-20 px-2.5 sm:px-3 rounded-2xl border-2 flex flex-col justify-between py-2 text-left transition-transform active:scale-95 shadow-xl select-none ${
                 hud.abilityActiveRatio > 0
                   ? 'bg-emerald-500/90 border-emerald-200 text-slate-950'
                   : hud.abilityReady
@@ -453,9 +431,7 @@ export const GameHUD: React.FC<GameHUDProps> = ({
                   />
                   <span className="truncate">{hud.abilityName}</span>
                 </span>
-                {showControlHints && !botMode && (
-                  <span className="hidden sm:inline text-[9px] font-bold opacity-75">E</span>
-                )}
+                {showControlHints && <span className="hidden sm:inline text-[9px] font-bold opacity-75">E</span>}
               </div>
 
               <div className="w-full">
@@ -463,8 +439,8 @@ export const GameHUD: React.FC<GameHUDProps> = ({
                   {hud.abilityActiveRatio > 0
                     ? 'ACTIVE'
                     : hud.abilityReady
-                      ? 'ABILITY READY'
-                      : `CHARGING ${Math.round(hud.abilityCooldownRatio * 100)}%`}
+                      ? 'READY'
+                      : `CD ${Math.round(hud.abilityCooldownRatio * 100)}%`}
                 </div>
                 <div className="w-full h-1.5 rounded-sm bg-black/40 overflow-hidden">
                   <div
@@ -487,6 +463,143 @@ export const GameHUD: React.FC<GameHUDProps> = ({
               </div>
             </button>
 
+            {/* EXTRA JET ABILITIES */}
+            {hud.canFly &&
+              hud.extraAbilities.map((ab, idx) => {
+                const keyLabel = idx === 0 ? 'Q' : 'R';
+                return (
+                  <button
+                    key={ab.type}
+                    type="button"
+                    onClick={() => onTriggerExtraAbility(idx)}
+                    disabled={!ab.ready && ab.activeRatio <= 0}
+                    className={`min-w-[92px] sm:min-w-[118px] h-16 sm:h-20 px-2.5 sm:px-3 rounded-2xl border-2 flex flex-col justify-between py-2 text-left transition-transform active:scale-95 shadow-xl select-none ${
+                      ab.activeRatio > 0
+                        ? 'bg-amber-400 border-amber-200 text-slate-950'
+                        : ab.ready
+                          ? 'bg-slate-900/90 border-amber-400/75 text-white hover:bg-slate-800'
+                          : 'bg-slate-950/85 border-white/15 text-slate-400'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-1 w-full">
+                      <span className="text-[10px] sm:text-[11px] font-black uppercase tracking-wide truncate">
+                        {ab.name}
+                      </span>
+                      {showControlHints && (
+                        <span className="hidden sm:inline text-[9px] font-bold opacity-75">{keyLabel}</span>
+                      )}
+                    </div>
+
+                    <div className="w-full">
+                      <div className="text-[10px] font-extrabold leading-none mb-1 tabular-nums">
+                        {ab.activeRatio > 0
+                          ? 'ACTIVE'
+                          : ab.ready
+                            ? 'READY'
+                            : `CD ${Math.round(ab.cooldownRatio * 100)}%`}
+                      </div>
+                      <div className="w-full h-1.5 rounded-sm bg-black/40 overflow-hidden">
+                        <div
+                          className={`h-full transition-all duration-75 ${
+                            ab.activeRatio > 0
+                              ? 'bg-slate-950'
+                              : ab.ready
+                                ? 'bg-amber-400'
+                                : 'bg-sky-400'
+                          }`}
+                          style={{
+                            width: `${Math.round(
+                              (ab.activeRatio > 0 ? ab.activeRatio : ab.cooldownRatio) * 100
+                            )}%`,
+                          }}
+                        />
+                      </div>
+                    </div>
+                  </button>
+                );
+              })}
+
+            {/* PRIVATE JET TAKEOFF / LAND + CLIMB / DIVE CONTROLS */}
+            {hud.canFly && (
+              <>
+                <button
+                  type="button"
+                  onClick={onToggleFlight}
+                  className={`h-16 sm:h-20 px-3 sm:px-3.5 rounded-2xl border-2 flex flex-col items-center justify-center gap-1 font-black text-xs transition-transform active:scale-95 shadow-xl select-none whitespace-nowrap ${
+                    hud.isFlying
+                      ? 'bg-sky-500 border-sky-200 text-slate-950'
+                      : 'bg-gradient-to-b from-amber-400 to-amber-500 border-amber-200 text-slate-950'
+                  }`}
+                >
+                  {hud.isFlying ? (
+                    <PlaneLanding className="w-5 h-5" />
+                  ) : (
+                    <PlaneTakeoff className="w-5 h-5" />
+                  )}
+                  <span>{hud.isFlying ? 'LAND' : 'TAKE OFF'}</span>
+                  {showControlHints && (
+                    <span className="hidden sm:inline text-[9px] font-extrabold opacity-75">
+                      F / SPACE
+                    </span>
+                  )}
+                </button>
+
+                <div className="flex items-end gap-1.5">
+                  <button
+                    ref={ascendBtnRef}
+                    type="button"
+                    onPointerDown={(e) => {
+                      e.preventDefault();
+                      e.currentTarget.setPointerCapture(e.pointerId);
+                      ascendPointers.current.add(e.pointerId);
+                      syncAscendVisual(true);
+                    }}
+                    onPointerUp={(e) => {
+                      ascendPointers.current.delete(e.pointerId);
+                      syncAscendVisual(ascendPointers.current.size > 0);
+                    }}
+                    onPointerCancel={(e) => {
+                      ascendPointers.current.delete(e.pointerId);
+                      syncAscendVisual(ascendPointers.current.size > 0);
+                    }}
+                    className="w-16 h-16 sm:w-20 sm:h-20 rounded-2xl bg-gradient-to-b from-sky-500 to-sky-700 border-2 border-sky-300/80 shadow-xl flex flex-col items-center justify-center text-white select-none"
+                  >
+                    <ArrowUp className="w-5 h-5" />
+                    <span className="text-[11px] font-black">CLIMB</span>
+                    {showControlHints && (
+                      <span className="hidden sm:inline text-[9px] font-semibold opacity-80">W / ↑</span>
+                    )}
+                  </button>
+
+                  <button
+                    ref={descendBtnRef}
+                    type="button"
+                    onPointerDown={(e) => {
+                      e.preventDefault();
+                      e.currentTarget.setPointerCapture(e.pointerId);
+                      descendPointers.current.add(e.pointerId);
+                      syncDescendVisual(true);
+                    }}
+                    onPointerUp={(e) => {
+                      descendPointers.current.delete(e.pointerId);
+                      syncDescendVisual(descendPointers.current.size > 0);
+                    }}
+                    onPointerCancel={(e) => {
+                      descendPointers.current.delete(e.pointerId);
+                      syncDescendVisual(descendPointers.current.size > 0);
+                    }}
+                    className="w-16 h-16 sm:w-20 sm:h-20 rounded-2xl bg-gradient-to-b from-indigo-600 to-indigo-800 border-2 border-indigo-300/75 shadow-xl flex flex-col items-center justify-center text-white select-none"
+                  >
+                    <ArrowDown className="w-5 h-5" />
+                    <span className="text-[11px] font-black">DIVE</span>
+                    {showControlHints && (
+                      <span className="hidden sm:inline text-[9px] font-semibold opacity-80">S / ↓</span>
+                    )}
+                  </button>
+                </div>
+              </>
+            )}
+
             {/* Compact Center Speed & RPM Bar (desktop/tablet) */}
             <div className="hidden lg:flex items-center gap-4 bg-slate-950/75 border border-white/15 rounded-xl px-4 py-2.5 text-xs text-slate-200 h-16">
               <div className="tabular-nums">
@@ -495,7 +608,7 @@ export const GameHUD: React.FC<GameHUDProps> = ({
               </div>
               <div className="w-24">
                 <div className="flex justify-between text-[10px] text-slate-400 mb-0.5">
-                  <span>RPM</span>
+                  <span>{hud.canFly ? 'THRUST' : 'RPM'}</span>
                   <span className="tabular-nums">{Math.round(hud.rpmRatio * 100)}%</span>
                 </div>
                 <div className="h-2 bg-slate-800 rounded-sm overflow-hidden">
@@ -507,73 +620,72 @@ export const GameHUD: React.FC<GameHUDProps> = ({
               </div>
             </div>
 
-            {/* NITRO BOOST TRIGGER */}
-            <button
-              type="button"
-              onClick={onTriggerNitro}
-              className={`min-w-[120px] sm:min-w-[150px] h-16 sm:h-20 px-2.5 sm:px-3.5 rounded-2xl border-2 flex flex-col justify-between py-2 text-left transition-transform active:scale-95 shadow-xl select-none ${
-                nitroActive
-                  ? 'bg-gradient-to-r from-sky-500 to-orange-500 border-amber-200 text-slate-950'
-                  : nitroReady
-                    ? 'bg-slate-900/90 border-sky-400/80 text-white hover:bg-slate-800'
-                    : 'bg-slate-950/85 border-white/15 text-slate-400'
-              }`}
-            >
-              <div className="flex items-center justify-between gap-1.5 w-full">
-                <span className="inline-flex items-center gap-1 text-[11px] font-black tracking-wide whitespace-nowrap">
-                  <Flame
-                    className={`w-4 h-4 shrink-0 ${
-                      nitroActive
-                        ? 'text-slate-950'
-                        : nitroReady
-                          ? 'text-orange-400'
-                          : 'text-slate-500'
-                    }`}
-                  />
-                  NITRO
-                </span>
-                <span
-                  className={`text-[10px] font-black tabular-nums whitespace-nowrap ${
-                    nitroActive ? 'text-slate-950' : 'text-sky-300'
-                  }`}
-                >
-                  {hud.nitroStock} LEFT · {hud.nitroUsed}/10
-                </span>
-              </div>
-
-              <div className="w-full">
-                <div className="flex items-center justify-between text-[10px] font-extrabold leading-none mb-1 tabular-nums">
-                  <span>{nitroStatusText}</span>
-                  {showControlHints && !botMode && (
-                    <span className="hidden sm:inline opacity-75">N</span>
-                  )}
-                </div>
-                <div className="w-full h-1.5 rounded-sm bg-black/40 overflow-hidden">
-                  <div
-                    className={`h-full transition-all duration-75 ${
-                      nitroActive
-                        ? 'bg-white'
-                        : nitroRecharging
-                          ? hud.nitroCanRecharge
-                            ? 'bg-sky-400'
-                            : 'bg-rose-400'
+            {/* NITRO BOOST TRIGGER (Cars only; disabled on Private Jet) */}
+            {hud.nitroEnabled && (
+              <button
+                type="button"
+                onClick={onTriggerNitro}
+                className={`min-w-[120px] sm:min-w-[150px] h-16 sm:h-20 px-2.5 sm:px-3.5 rounded-2xl border-2 flex flex-col justify-between py-2 text-left transition-transform active:scale-95 shadow-xl select-none ${
+                  nitroActive
+                    ? 'bg-gradient-to-r from-sky-500 to-orange-500 border-amber-200 text-slate-950'
+                    : nitroReady
+                      ? 'bg-slate-900/90 border-sky-400/80 text-white hover:bg-slate-800'
+                      : 'bg-slate-950/85 border-white/15 text-slate-400'
+                }`}
+              >
+                <div className="flex items-center justify-between gap-1.5 w-full">
+                  <span className="inline-flex items-center gap-1 text-[11px] font-black tracking-wide whitespace-nowrap">
+                    <Flame
+                      className={`w-4 h-4 shrink-0 ${
+                        nitroActive
+                          ? 'text-slate-950'
                           : nitroReady
-                            ? 'bg-gradient-to-r from-sky-400 to-orange-400'
-                            : 'bg-slate-700'
+                            ? 'text-orange-400'
+                            : 'text-slate-500'
+                      }`}
+                    />
+                    NITRO
+                  </span>
+                  <span
+                    className={`text-[10px] font-black tabular-nums whitespace-nowrap ${
+                      nitroActive ? 'text-slate-950' : 'text-sky-300'
                     }`}
-                    style={{width: `${Math.round(nitroBarRatio * 100)}%`}}
-                  />
+                  >
+                    {hud.nitroStock} LEFT · {hud.nitroUsed}/10
+                  </span>
                 </div>
-              </div>
-            </button>
+
+                <div className="w-full">
+                  <div className="flex items-center justify-between text-[10px] font-extrabold leading-none mb-1 tabular-nums">
+                    <span>{nitroStatusText}</span>
+                    {showControlHints && <span className="hidden sm:inline opacity-75">N</span>}
+                  </div>
+                  <div className="w-full h-1.5 rounded-sm bg-black/40 overflow-hidden">
+                    <div
+                      className={`h-full transition-all duration-75 ${
+                        nitroActive
+                          ? 'bg-white'
+                          : nitroRecharging
+                            ? hud.nitroCanRecharge
+                              ? 'bg-sky-400'
+                              : 'bg-rose-400'
+                            : nitroReady
+                              ? 'bg-gradient-to-r from-sky-400 to-orange-400'
+                              : 'bg-slate-700'
+                      }`}
+                      style={{width: `${Math.round(nitroBarRatio * 100)}%`}}
+                    />
+                  </div>
+                </div>
+              </button>
+            )}
           </div>
 
-          {/* GAS / ACCELERATE PEDAL */}
+          {/* GAS / ACCELERATE / FLY RIGHT */}
           <button
             ref={gasBtnRef}
             type="button"
             onPointerDown={(e) => {
-              if (botMode) return;
               e.preventDefault();
               e.currentTarget.setPointerCapture(e.pointerId);
               gasPointers.current.add(e.pointerId);
@@ -581,26 +693,22 @@ export const GameHUD: React.FC<GameHUDProps> = ({
             }}
             onPointerUp={(e) => {
               gasPointers.current.delete(e.pointerId);
-              if (!botMode) syncGasVisual(gasPointers.current.size > 0);
+              syncGasVisual(gasPointers.current.size > 0);
             }}
             onPointerCancel={(e) => {
               gasPointers.current.delete(e.pointerId);
-              if (!botMode) syncGasVisual(gasPointers.current.size > 0);
+              syncGasVisual(gasPointers.current.size > 0);
             }}
-            className={`pointer-events-auto w-22 h-22 sm:w-28 sm:h-28 rounded-2xl bg-gradient-to-b from-emerald-500 to-emerald-700 border-2 border-emerald-200/80 shadow-2xl flex flex-col items-center justify-center text-white select-none shrink-0 ${
-              botMode ? 'cursor-default' : 'active:brightness-110'
-            }`}
+            className="pointer-events-auto w-20 h-20 sm:w-26 sm:h-26 rounded-2xl bg-gradient-to-b from-emerald-500 to-emerald-700 border-2 border-emerald-200/80 shadow-2xl flex flex-col items-center justify-center text-white select-none shrink-0 active:brightness-110"
           >
-            <div className="w-10 sm:w-12 h-2 rounded-full bg-emerald-100/45 mb-1.5 sm:mb-2" />
-            <span className="text-sm sm:text-lg font-black tracking-wide">GAS</span>
-            {botMode ? (
-              <span className="text-[10px] sm:text-[11px] font-bold text-amber-200">AUTO</span>
-            ) : (
-              showControlHints && (
-                <span className="text-[10px] sm:text-[11px] font-semibold text-emerald-100/80">
-                  D / →
-                </span>
-              )
+            <div className="w-9 sm:w-12 h-2 rounded-full bg-emerald-100/45 mb-1.5" />
+            <span className="text-xs sm:text-base font-black tracking-wide">
+              {hud.canFly && hud.isFlying ? 'FLY →' : hud.canFly ? 'THRUST' : 'GAS'}
+            </span>
+            {showControlHints && (
+              <span className="text-[10px] sm:text-[11px] font-semibold text-emerald-100/80">
+                D / →
+              </span>
             )}
           </button>
         </div>

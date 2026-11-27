@@ -38,6 +38,7 @@ const CATEGORY_TABS: Array<VehicleCategory | 'all'> = [
   'sports',
   'supercar',
   'unusual',
+  'aircraft',
 ];
 
 const VehicleMiniThumb: React.FC<{v: VehicleConfig}> = ({v}) => {
@@ -47,6 +48,23 @@ const VehicleMiniThumb: React.FC<{v: VehicleConfig}> = ({v}) => {
       ? 6.5
       : 5;
 
+  if (s === 'private_jet') {
+    return (
+      <svg viewBox="0 0 64 32" className="w-12 h-7 shrink-0">
+        <path
+          d="M5 18 L11 8 L17 8 L22 14 L46 14 L58 17 L48 21 L12 21 Z"
+          fill={v.bodyColor}
+          stroke={v.accentColor}
+          strokeWidth="1.2"
+        />
+        <line x1="15" y1="18" x2="51" y2="18" stroke={v.secondaryColor} strokeWidth="1.8" />
+        <ellipse cx="49" cy="16" rx="4" ry="1.8" fill="#0EA5E9" />
+        <path d="M24 19 L39 19 L34 23 L22 23 Z" fill="#CBD5E1" />
+        <circle cx="19" cy="24" r="3" fill="#0F172A" stroke={v.accentColor} strokeWidth="1.2" />
+        <circle cx="48" cy="24" r="2.7" fill="#0F172A" stroke={v.accentColor} strokeWidth="1.2" />
+      </svg>
+    );
+  }
   if (s === 'ufo') {
     return (
       <svg viewBox="0 0 64 32" className="w-12 h-7 shrink-0">
@@ -91,7 +109,7 @@ const VehicleMiniThumb: React.FC<{v: VehicleConfig}> = ({v}) => {
       </svg>
     );
   }
-  if (s === 'hyper_wedge' || s === 'proto_lmp' || s === 'hyper_exotic' || s === 'gt_coupe' || s === 'cyber' || s === 'spyder') {
+  if (s === 'hyper_wedge' || s === 'proto_lmp' || s === 'cyber') {
     return (
       <svg viewBox="0 0 64 32" className="w-12 h-7 shrink-0">
         <path
@@ -416,6 +434,8 @@ export const GarageModal: React.FC<GarageModalProps> = ({
               <span className="text-[10px] font-black uppercase tracking-wider text-amber-300 bg-slate-950/80 border border-white/10 px-2 py-1 rounded">
                 {VEHICLE_CATEGORY_LABELS[inspectedVehicle.category]} · {inspectedVehicle.driveType}
                 {inspectedVehicle.wheelCount === 3 ? ' · 6X6' : ''}
+                {inspectedVehicle.canFly ? ' · FULL FLIGHT' : ''}
+                {inspectedVehicle.noNitro ? ' · NO NITRO' : ''}
               </span>
             </div>
 
@@ -551,6 +571,38 @@ export const GarageModal: React.FC<GarageModalProps> = ({
               <div className="text-slate-400">CD {inspectedVehicle.ability.cooldownSec}s</div>
             </div>
           </div>
+
+          {inspectedVehicle.extraAbilities &&
+            inspectedVehicle.extraAbilities.map((exAb, i) => (
+              <div
+                key={exAb.type}
+                className="bg-amber-950/30 border border-amber-400/35 rounded-xl p-3 flex items-start justify-between gap-3"
+              >
+                <div className="flex items-start gap-2.5 min-w-0">
+                  <div className="w-8 h-8 rounded-lg bg-amber-500/20 border border-amber-400/40 flex items-center justify-center shrink-0 mt-0.5">
+                    <Sparkles className="w-4 h-4 text-amber-300" />
+                  </div>
+                  <div className="min-w-0">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="text-xs font-black text-amber-300 uppercase tracking-wide">
+                        Jet Signature #{i + 2} · {exAb.name}
+                      </span>
+                      <span className="text-[11px] font-bold text-slate-300 tabular-nums">
+                        {ABILITY_BADGE_LABELS[exAb.type]}
+                      </span>
+                    </div>
+                    <p className="text-xs text-slate-200 mt-0.5 leading-relaxed">
+                      {exAb.description}
+                    </p>
+                  </div>
+                </div>
+
+                <div className="text-right text-[10px] font-bold text-slate-300 tabular-nums shrink-0">
+                  <div>DUR {exAb.durationSec}s</div>
+                  <div className="text-slate-400">CD {exAb.cooldownSec}s</div>
+                </div>
+              </div>
+            ))}
 
           {/* Performance Upgrades Grid */}
           {isInspectedUnlocked ? (
